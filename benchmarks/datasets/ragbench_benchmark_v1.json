@@ -1,0 +1,745 @@
+{
+  "dataset_name": "ragbench_meridian_helios_v1",
+  "dataset_version": "1.0.0",
+  "description": "55 manually verified benchmark questions across PDF, DOCX, TXT, and Markdown documents covering direct factual, semantic paraphrase, multi-document synthesis, numerical/date precision, and unanswerable queries.",
+  "questions": [
+    {
+      "question_id": "Q01",
+      "category": "direct_factual",
+      "question": "How does HeliosDB partition collections into horizontal shards?",
+      "expected_answer": "HeliosDB partitions collections into horizontal shards using consistent hashing on the document identifier (doc_id).",
+      "relevant_sources": [
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "consistent hashing on the document identifier"
+        }
+      ]
+    },
+    {
+      "question_id": "Q02",
+      "category": "direct_factual",
+      "question": "Which compression technique does HeliosDB automatically enable for collections exceeding 10 million vectors?",
+      "expected_answer": "HeliosDB automatically enables Product Quantization (PQ8) compression for collections exceeding 10 million vectors.",
+      "relevant_sources": [
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "Product Quantization (PQ8) compression"
+        }
+      ]
+    },
+    {
+      "question_id": "Q03",
+      "category": "direct_factual",
+      "question": "When metadata filter selectivity falls below 15%, what search strategy does the HeliosDB query planner switch to?",
+      "expected_answer": "It switches to exact brute-force SIMD scan over the filtered subset.",
+      "relevant_sources": [
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "exact brute-force SIMD scan over the filtered subset"
+        }
+      ]
+    },
+    {
+      "question_id": "Q04",
+      "category": "direct_factual",
+      "question": "Which embedding model is recommended for lightweight production deployments in HeliosDB?",
+      "expected_answer": "all-MiniLM-L6-v2 (384 dimensions) is the recommended lightweight production embedding model.",
+      "relevant_sources": [
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "recommended lightweight production embedding model is `all-MiniLM-L6-v2`"
+        }
+      ]
+    },
+    {
+      "question_id": "Q05",
+      "category": "direct_factual",
+      "question": "What does error code ERR-401-TOKEN indicate and how should a client recover?",
+      "expected_answer": "ERR-401-TOKEN indicates an expired or malformed JWT bearer credential, and clients should rotate the token via /v3/auth/refresh.",
+      "relevant_sources": [
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "ERR-401-TOKEN: Expired or malformed JWT bearer credential"
+        }
+      ]
+    },
+    {
+      "question_id": "Q06",
+      "category": "direct_factual",
+      "question": "What caused incident INC-2025-014 in eu-central-1?",
+      "expected_answer": "An automated index compaction job saturated NVMe I/O bandwidth on 3 storage nodes simultaneously after compaction_concurrency=8 was pushed without canary rollout.",
+      "relevant_sources": [
+        {
+          "filename": "03_incident_postmortems.md",
+          "page_number": 1,
+          "evidence": "automated index compaction job saturated NVMe I/O bandwidth"
+        }
+      ]
+    },
+    {
+      "question_id": "Q07",
+      "category": "direct_factual",
+      "question": "How did engineers remediate the August 22, 2025 burst rate limiter incident INC-2025-041?",
+      "expected_answer": "Rate-limiter gateways were switched to monotonic local token buckets synchronized every 5 seconds to eliminate clock-skew rejections.",
+      "relevant_sources": [
+        {
+          "filename": "03_incident_postmortems.md",
+          "page_number": 1,
+          "evidence": "monotonic local token buckets synchronized every 5 seconds"
+        }
+      ]
+    },
+    {
+      "question_id": "Q08",
+      "category": "direct_factual",
+      "question": "What encryption algorithm is used at rest for customer documents and vector embeddings in HeliosDB?",
+      "expected_answer": "Customer documents, chunks, and vector embeddings are encrypted at rest using AES-256-GCM.",
+      "relevant_sources": [
+        {
+          "filename": "04_security_and_compliance.txt",
+          "page_number": 1,
+          "evidence": "encrypted at rest using AES-256-GCM"
+        }
+      ]
+    },
+    {
+      "question_id": "Q09",
+      "category": "direct_factual",
+      "question": "What are the four built-in RBAC roles in Meridian Cloud?",
+      "expected_answer": "The four built-in RBAC roles are Viewer, Indexer, Admin, and Auditor.",
+      "relevant_sources": [
+        {
+          "filename": "04_security_and_compliance.txt",
+          "page_number": 1,
+          "evidence": "four built-in roles: Viewer, Indexer, Admin, and Auditor"
+        }
+      ]
+    },
+    {
+      "question_id": "Q10",
+      "category": "direct_factual",
+      "question": "Which compliance certifications and attestations does Meridian Cloud hold?",
+      "expected_answer": "Meridian Cloud holds active SOC 2 Type II, ISO/IEC 27001:2022, and HIPAA Business Associate Agreement (BAA) attestations.",
+      "relevant_sources": [
+        {
+          "filename": "04_security_and_compliance.txt",
+          "page_number": 1,
+          "evidence": "SOC 2 Type II, ISO/IEC 27001:2022, and HIPAA Business Associate Agreement"
+        }
+      ]
+    },
+    {
+      "question_id": "Q11",
+      "category": "direct_factual",
+      "question": "Which client class replaces HeliosLegacyClient in Python SDK v3.0?",
+      "expected_answer": "HeliosClient replaces HeliosLegacyClient in SDK v3.0.",
+      "relevant_sources": [
+        {
+          "filename": "05_sdk_migration_guide.docx",
+          "page_number": 1,
+          "evidence": "replaced by `HeliosClient`"
+        }
+      ]
+    },
+    {
+      "question_id": "Q12",
+      "category": "direct_factual",
+      "question": "What deprecated query method in SDK v2 must be replaced by client.query()?",
+      "expected_answer": "Calls to client.search_vectors() must be migrated to client.query().",
+      "relevant_sources": [
+        {
+          "filename": "05_sdk_migration_guide.docx",
+          "page_number": 1,
+          "evidence": "`client.search_vectors()` must be migrated to `client.query()`"
+        }
+      ]
+    },
+    {
+      "question_id": "Q13",
+      "category": "direct_factual",
+      "question": "Which transport protocol does SDK v3.0 use by default instead of HTTP/1.1 REST?",
+      "expected_answer": "SDK v3.0 uses gRPC + HTTP/2 Multiplexed by default.",
+      "relevant_sources": [
+        {
+          "filename": "05_sdk_migration_guide.docx",
+          "page_number": 2,
+          "evidence": "gRPC + HTTP/2 Multiplexed"
+        }
+      ]
+    },
+    {
+      "question_id": "Q14",
+      "category": "direct_factual",
+      "question": "What new quantization feature is planned for HeliosDB v4.0 in Q2 2026?",
+      "expected_answer": "HeliosDB v4.0 will introduce native binary quantization (BQ) targeting a 32x memory reduction for 1536-dimensional embeddings.",
+      "relevant_sources": [
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 3,
+          "evidence": "native binary quantization (BQ)"
+        }
+      ]
+    },
+    {
+      "question_id": "Q15",
+      "category": "semantic_paraphrase",
+      "question": "How does the database prevent graph fragmentation when a user applies a very narrow metadata filter?",
+      "expected_answer": "When filter selectivity drops below 15%, HeliosDB switches from HNSW graph pre-filtering to an exact brute-force SIMD scan over the filtered items to avoid graph disconnection.",
+      "relevant_sources": [
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "prevent graph disconnection and recall degradation"
+        }
+      ]
+    },
+    {
+      "question_id": "Q16",
+      "category": "semantic_paraphrase",
+      "question": "Which fields receive higher importance during lexical keyword scoring in HeliosDB?",
+      "expected_answer": "BM25F gives title a weight of 2.5 and section_heading a weight of 1.8 compared to 1.0 for body text.",
+      "relevant_sources": [
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "title: 2.5`, `section_heading: 1.8`, and `body: 1.0`"
+        }
+      ]
+    },
+    {
+      "question_id": "Q17",
+      "category": "semantic_paraphrase",
+      "question": "What happens if a client tries to insert embeddings of mismatched lengths into an existing vector index?",
+      "expected_answer": "Mixing vectors of different dimensions in the same collection triggers an ERR-409-DIM error during ingestion.",
+      "relevant_sources": [
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "Mixing vectors of differing dimensions within the same collection triggers error `ERR-409-DIM`"
+        }
+      ]
+    },
+    {
+      "question_id": "Q18",
+      "category": "semantic_paraphrase",
+      "question": "Which API failure is safe for an application to retry automatically with exponential backoff?",
+      "expected_answer": "ERR-503-SHARD is safe for idempotent retry with exponential backoff starting at 250 ms when a shard leader undergoes raft election.",
+      "relevant_sources": [
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "safe for idempotent retry with exponential backoff starting at 250 ms"
+        }
+      ]
+    },
+    {
+      "question_id": "Q19",
+      "category": "semantic_paraphrase",
+      "question": "What financial compensation does an Enterprise customer receive if uptime drops below 99.90% in a month?",
+      "expected_answer": "Enterprise Dedicated Tier customers receive a 50% service credit if monthly availability falls below 99.90%.",
+      "relevant_sources": [
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "Service credit of 25% applies below 99.99% and 50% below 99.90%"
+        }
+      ]
+    },
+    {
+      "question_id": "Q20",
+      "category": "semantic_paraphrase",
+      "question": "How does Meridian Cloud protect European customers from cross-border data transfers?",
+      "expected_answer": "EU customer collections pinned to eu-central-1 never replicate vector payloads or write-ahead logs outside the European Economic Area.",
+      "relevant_sources": [
+        {
+          "filename": "04_security_and_compliance.txt",
+          "page_number": 1,
+          "evidence": "never replicate vector payloads or write-ahead logs outside the European Economic Area"
+        }
+      ]
+    },
+    {
+      "question_id": "Q21",
+      "category": "semantic_paraphrase",
+      "question": "Can an organization recover a vector collection immediately after accidentally deleting it?",
+      "expected_answer": "Yes, deleted collections enter a 7-day soft-delete quarantine before cryptographic erasure destroys replicas and snapshots.",
+      "relevant_sources": [
+        {
+          "filename": "04_security_and_compliance.txt",
+          "page_number": 1,
+          "evidence": "soft-delete quarantine for 7 days to guard against accidental removal"
+        }
+      ]
+    },
+    {
+      "question_id": "Q22",
+      "category": "semantic_paraphrase",
+      "question": "Why are older TLS versions blocked on Meridian Cloud gateways?",
+      "expected_answer": "TLS 1.1 and TLS 1.2 were disabled on June 1, 2024 so all traffic uses TLS 1.3 with perfect forward secrecy.",
+      "relevant_sources": [
+        {
+          "filename": "04_security_and_compliance.txt",
+          "page_number": 1,
+          "evidence": "TLS 1.3 with perfect forward secrecy; TLS 1.1 and TLS 1.2 are disabled"
+        }
+      ]
+    },
+    {
+      "question_id": "Q23",
+      "category": "semantic_paraphrase",
+      "question": "How does the new Python client avoid relying on legacy host environment variables during startup?",
+      "expected_answer": "HeliosClient requires an explicit region parameter instead of inferring the endpoint from HELIOS_OLD_HOST.",
+      "relevant_sources": [
+        {
+          "filename": "05_sdk_migration_guide.docx",
+          "page_number": 1,
+          "evidence": "explicit `region` parameter"
+        }
+      ]
+    },
+    {
+      "question_id": "Q24",
+      "category": "semantic_paraphrase",
+      "question": "What accuracy versus speed trade-off did Cross-Encoder reranking exhibit in production benchmarks?",
+      "expected_answer": "Cross-Encoder reranking improved NDCG@5 from 0.742 to 0.861 (+16.0% relative gain) while adding roughly 47 ms to median query latency.",
+      "relevant_sources": [
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 2,
+          "evidence": "improved internal NDCG@5 accuracy from 0.742"
+        }
+      ]
+    },
+    {
+      "question_id": "Q25",
+      "category": "semantic_paraphrase",
+      "question": "What operational improvement reduced incident recovery times between 2024 and 2025?",
+      "expected_answer": "Automated shard failover helped cut SEV-2 Mean Time To Recovery from 34 minutes in 2024 to 21 minutes in 2025.",
+      "relevant_sources": [
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 2,
+          "evidence": "dropped from 34 minutes in 2024 to 21 minutes in 2025 following automated shard failover"
+        }
+      ]
+    },
+    {
+      "question_id": "Q26",
+      "category": "semantic_paraphrase",
+      "question": "How did Meridian Cloud significantly reduce annual infrastructure storage expenses in FY2025?",
+      "expected_answer": "Migrating cold vector snapshots to tiered object storage saved $412,000 in annual infrastructure spend during FY2025.",
+      "relevant_sources": [
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 3,
+          "evidence": "Migrating cold vector snapshots to tiered object storage saved $412,000"
+        }
+      ]
+    },
+    {
+      "question_id": "Q27",
+      "category": "multi_document",
+      "question": "Which error code was observed during incident INC-2025-029, and what architecture rule triggered it?",
+      "expected_answer": "Incident INC-2025-029 triggered ERR-409-DIM because HeliosDB rejects mixing differing vector dimensions (384d all-MiniLM-L6-v2 vs 1024d bge-large-en-v1.5) within the same collection.",
+      "relevant_sources": [
+        {
+          "filename": "03_incident_postmortems.md",
+          "page_number": 1,
+          "evidence": "rejected mismatched batches with `ERR-409-DIM`"
+        },
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "Mixing vectors of differing dimensions within the same collection triggers error `ERR-409-DIM`"
+        }
+      ]
+    },
+    {
+      "question_id": "Q28",
+      "category": "multi_document",
+      "question": "During INC-2025-014, which error code did Frankfurt queries return, and what does the API specification say causes that error?",
+      "expected_answer": "Queries returned ERR-503-SHARD, which according to the API specification occurs when a target shard leader is temporarily unavailable during raft election.",
+      "relevant_sources": [
+        {
+          "filename": "03_incident_postmortems.md",
+          "page_number": 1,
+          "evidence": "returned `ERR-503-SHARD` on 4.8% of requests"
+        },
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "ERR-503-SHARD: Target shard leader temporarily unavailable"
+        }
+      ]
+    },
+    {
+      "question_id": "Q29",
+      "category": "multi_document",
+      "question": "How does SDK v3.0 help Growth Tier users avoid ERR-413-BATCH errors defined in the API specification?",
+      "expected_answer": "The API specification caps bulk upserts at 1,000 vectors or the tier's 16 MB Growth payload limit (ERR-413-BATCH), while SDK v3.0 enforces a client-side chunking cap of 500 documents per upsert_batch() call.",
+      "relevant_sources": [
+        {
+          "filename": "05_sdk_migration_guide.docx",
+          "page_number": 2,
+          "evidence": "500 documents per `upsert_batch()` call to avoid triggering server-side `ERR-413-BATCH`"
+        },
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "ERR-413-BATCH: Bulk upsert payload exceeded tier megabyte limit"
+        }
+      ]
+    },
+    {
+      "question_id": "Q30",
+      "category": "multi_document",
+      "question": "Did the 27-minute EU-Central incident in Q1 2025 breach the Enterprise Dedicated monthly uptime SLA, and how did Q1 uptime finish?",
+      "expected_answer": "Enterprise Dedicated requires 99.99% monthly uptime (max 4.32 minutes downtime), whereas the Q1 2025 aggregate Enterprise uptime finished at 99.991% despite the 27-minute EU-Central compaction spike.",
+      "relevant_sources": [
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "99.99% monthly uptime SLA, maximum 4.32 minutes unplanned downtime"
+        },
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 1,
+          "evidence": "Q1 2025: 99.991% uptime (impacted by January 18 EU-Central compaction spike)"
+        }
+      ]
+    },
+    {
+      "question_id": "Q31",
+      "category": "multi_document",
+      "question": "Which burst QPM threshold was involved in INC-2025-041, and which pricing tier defines that limit?",
+      "expected_answer": "Incident INC-2025-041 throttled traffic below 40,000 QPM with ERR-429-BURST, which corresponds to the Enterprise Tier's 60-second burst limit of 40,000 QPM.",
+      "relevant_sources": [
+        {
+          "filename": "03_incident_postmortems.md",
+          "page_number": 1,
+          "evidence": "Enterprise burst traffic below 40,000 QPM to be prematurely throttled"
+        },
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "Enterprise Tier: 25,000 QPM default (burst up to 40,000 QPM for 60 seconds)"
+        }
+      ]
+    },
+    {
+      "question_id": "Q32",
+      "category": "multi_document",
+      "question": "What RRF constant is configured in HeliosDB hybrid search, and what median latency did Hybrid Search achieve in 2025 benchmarks?",
+      "expected_answer": "HeliosDB uses RRF constant k = 60, and Hybrid Search (Dense + BM25F with RRF k=60) achieved a P50 median latency of 16.8 ms in 2025 benchmarks.",
+      "relevant_sources": [
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "Reciprocal Rank Fusion (RRF) with default smoothing constant `k = 60`"
+        },
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 2,
+          "evidence": "Hybrid Search (Dense + BM25F with RRF k=60): P50 = 16.8 ms"
+        }
+      ]
+    },
+    {
+      "question_id": "Q33",
+      "category": "multi_document",
+      "question": "What are the pricing rates for hybrid queries and Cross-Encoder reranking, and how much did reranking improve NDCG@5 in production benchmarks?",
+      "expected_answer": "Hybrid queries cost $0.65 per 1M queries and Cross-Encoder reranking costs $1.20 per 1M candidate pairs; reranking improved NDCG@5 from 0.742 to 0.861 (+16.0%).",
+      "relevant_sources": [
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "Cross-Encoder Reranking Add-on: $1.20 per 1 million reranked candidate pairs"
+        },
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 2,
+          "evidence": "improved internal NDCG@5 accuracy from 0.742 (dense baseline) to 0.861"
+        }
+      ]
+    },
+    {
+      "question_id": "Q34",
+      "category": "multi_document",
+      "question": "For EU collections in eu-central-1, what data residency guarantee applies and what incident affected that region in January 2025?",
+      "expected_answer": "EU collections in eu-central-1 never replicate payloads or WALs outside the EEA, and eu-central-1 experienced INC-2025-014 (a 27-minute query latency spike) on January 18, 2025.",
+      "relevant_sources": [
+        {
+          "filename": "04_security_and_compliance.txt",
+          "page_number": 1,
+          "evidence": "pinned to `eu-central-1` never replicate vector payloads"
+        },
+        {
+          "filename": "03_incident_postmortems.md",
+          "page_number": 1,
+          "evidence": "Incident INC-2025-014: EU-Central Query Latency Spike"
+        }
+      ]
+    },
+    {
+      "question_id": "Q35",
+      "category": "multi_document",
+      "question": "Which two embedding models were involved in INC-2025-029, and what are their dimensions according to the architecture doc?",
+      "expected_answer": "INC-2025-029 involved upgrading from all-MiniLM-L6-v2 (384 dimensions) to bge-large-en-v1.5 (1024 dimensions).",
+      "relevant_sources": [
+        {
+          "filename": "03_incident_postmortems.md",
+          "page_number": 1,
+          "evidence": "upgraded its embedding worker from `all-MiniLM-L6-v2` (384d) to `bge-large-en-v1.5` (1024d)"
+        },
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "`bge-large-en-v1.5` (1024 dimensions)"
+        }
+      ]
+    },
+    {
+      "question_id": "Q36",
+      "category": "multi_document",
+      "question": "How do the API SLA downtime limits compare between Growth Tier and Enterprise Dedicated, and what aggregate 2025 uptime did Growth Tier actually achieve?",
+      "expected_answer": "Growth Tier guarantees 99.90% uptime (43.2 min max downtime) vs 99.99% (4.32 min) for Enterprise, and Growth Tier achieved 99.93% aggregate uptime in FY2025.",
+      "relevant_sources": [
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "Growth Tier: 99.90% monthly uptime SLA, maximum 43.2 minutes"
+        },
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 1,
+          "evidence": "Growth Tier clusters recorded 99.93% aggregate uptime"
+        }
+      ]
+    },
+    {
+      "question_id": "Q37",
+      "category": "numerical_date",
+      "question": "What are the default HNSW construction parameters ef_construction, M, and query-time ef_search in HeliosDB?",
+      "expected_answer": "ef_construction = 200, M = 16, and query-time ef_search = 128.",
+      "relevant_sources": [
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "`ef_construction = 200` and `M = 16`, with query-time `ef_search = 128`"
+        }
+      ]
+    },
+    {
+      "question_id": "Q38",
+      "category": "numerical_date",
+      "question": "How much RAM footprint does Product Quantization (PQ8) save and what is the typical recall@10 drop?",
+      "expected_answer": "PQ8 reduces RAM footprint by 74% with a typical recall@10 drop below 1.2%.",
+      "relevant_sources": [
+        {
+          "filename": "01_heliosdb_architecture.md",
+          "page_number": 1,
+          "evidence": "reducing RAM footprint by 74% with a typical recall@10 drop below 1.2%"
+        }
+      ]
+    },
+    {
+      "question_id": "Q39",
+      "category": "numerical_date",
+      "question": "What is the effective date of the Meridian Cloud API SLA and Pricing Specification?",
+      "expected_answer": "The specification effective date is March 1, 2025.",
+      "relevant_sources": [
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "Effective Date: March 1, 2025"
+        }
+      ]
+    },
+    {
+      "question_id": "Q40",
+      "category": "numerical_date",
+      "question": "How much does HNSW in-memory vector storage cost per GB-month on Growth vs Enterprise tiers?",
+      "expected_answer": "Vector storage costs $0.095 per GB-month on Growth and $0.080 per GB-month on Enterprise.",
+      "relevant_sources": [
+        {
+          "filename": "02_api_sla_and_pricing.txt",
+          "page_number": 1,
+          "evidence": "$0.095 per GB-month on Growth; $0.080 per GB-month on Enterprise"
+        }
+      ]
+    },
+    {
+      "question_id": "Q41",
+      "category": "numerical_date",
+      "question": "On what exact date and for how many minutes did incident INC-2025-029 occur?",
+      "expected_answer": "Incident INC-2025-029 occurred on April 9, 2025 and lasted 14 minutes (09:05 UTC to 09:19 UTC).",
+      "relevant_sources": [
+        {
+          "filename": "03_incident_postmortems.md",
+          "page_number": 1,
+          "evidence": "Date:** April 9, 2025"
+        }
+      ]
+    },
+    {
+      "question_id": "Q42",
+      "category": "numerical_date",
+      "question": "How often do Meridian KMS encryption keys rotate, and within how many hours are GDPR Article 17 erasure requests completed?",
+      "expected_answer": "Meridian KMS keys rotate automatically every 90 days, and GDPR Article 17 erasure requests are completed within 72 hours.",
+      "relevant_sources": [
+        {
+          "filename": "04_security_and_compliance.txt",
+          "page_number": 1,
+          "evidence": "rotate automatically every 90 days"
+        },
+        {
+          "filename": "04_security_and_compliance.txt",
+          "page_number": 1,
+          "evidence": "completed end-to-end within 72 hours"
+        }
+      ]
+    },
+    {
+      "question_id": "Q43",
+      "category": "numerical_date",
+      "question": "When did Meridian Cloud disable TLS 1.1 and TLS 1.2 on production gateways?",
+      "expected_answer": "TLS 1.1 and TLS 1.2 were disabled on all production gateways as of June 1, 2024.",
+      "relevant_sources": [
+        {
+          "filename": "04_security_and_compliance.txt",
+          "page_number": 1,
+          "evidence": "disabled on all production gateways as of June 1, 2024"
+        }
+      ]
+    },
+    {
+      "question_id": "Q44",
+      "category": "numerical_date",
+      "question": "What is the release date of HeliosDB Python SDK v3.0, and when does SDK v2.x reach End of Support?",
+      "expected_answer": "SDK v3.0 was released on May 12, 2025, and SDK v2.x reaches End of Support after December 31, 2025.",
+      "relevant_sources": [
+        {
+          "filename": "05_sdk_migration_guide.docx",
+          "page_number": 1,
+          "evidence": "Release Date: May 12, 2025"
+        },
+        {
+          "filename": "05_sdk_migration_guide.docx",
+          "page_number": 2,
+          "evidence": "security patches until December 31, 2025"
+        }
+      ]
+    },
+    {
+      "question_id": "Q45",
+      "category": "numerical_date",
+      "question": "How did default Request Timeout and Max Retry Attempts change between SDK v2.x and SDK v3.0?",
+      "expected_answer": "Request Timeout decreased from 30 seconds to 10 seconds, while Max Retry Attempts increased from 2 retries to 4 retries.",
+      "relevant_sources": [
+        {
+          "filename": "05_sdk_migration_guide.docx",
+          "page_number": 2,
+          "evidence": "Request Timeout | 30 seconds | 10 seconds"
+        }
+      ]
+    },
+    {
+      "question_id": "Q46",
+      "category": "numerical_date",
+      "question": "What was the total indexed vector volume in January 2025 versus November 2025?",
+      "expected_answer": "Indexed corpus volume grew from 18.4 billion vectors in January 2025 to 47.2 billion vectors in November 2025 (+156%).",
+      "relevant_sources": [
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 1,
+          "evidence": "18.4 billion vectors in January 2025 to 47.2 billion vectors in November 2025"
+        }
+      ]
+    },
+    {
+      "question_id": "Q47",
+      "category": "numerical_date",
+      "question": "What were the P50 and P99 latencies for Hybrid + Cross-Encoder Reranking in the 2025 reliability report?",
+      "expected_answer": "Hybrid + Cross-Encoder Reranking recorded P50 = 64.0 ms and P99 = 142.0 ms.",
+      "relevant_sources": [
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 2,
+          "evidence": "P50 = 64.0 ms, P99 = 142.0 ms"
+        }
+      ]
+    },
+    {
+      "question_id": "Q48",
+      "category": "numerical_date",
+      "question": "On what exact dates did the Tokyo (ap-northeast-1) and Montreal (ca-central-1) regions launch?",
+      "expected_answer": "ap-northeast-1 (Tokyo) launched on February 10, 2025, and ca-central-1 (Montreal) launched on July 14, 2025.",
+      "relevant_sources": [
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 3,
+          "evidence": "Tokyo) launched on February 10, 2025"
+        },
+        {
+          "filename": "06_annual_reliability_report.pdf",
+          "page_number": 3,
+          "evidence": "Montreal) launched on July 14, 2025"
+        }
+      ]
+    },
+    {
+      "question_id": "Q49",
+      "category": "unanswerable",
+      "question": "What is the pricing per million queries for the planned HeliosDB v4.0 binary quantization tier?",
+      "expected_answer": "UNANSWERABLE: The corpus mentions HeliosDB v4.0 binary quantization on the 2026 roadmap but does not specify pricing for it.",
+      "relevant_sources": []
+    },
+    {
+      "question_id": "Q50",
+      "category": "unanswerable",
+      "question": "Who was the incident commander on call during INC-2025-014?",
+      "expected_answer": "UNANSWERABLE: The incident postmortem does not name the on-call incident commander.",
+      "relevant_sources": []
+    },
+    {
+      "question_id": "Q51",
+      "category": "unanswerable",
+      "question": "Does Meridian Cloud support deploying HeliosDB on-premises inside a customer's bare-metal Kubernetes cluster?",
+      "expected_answer": "UNANSWERABLE: The provided documentation does not state whether bare-metal or on-premises Kubernetes deployment is supported.",
+      "relevant_sources": []
+    },
+    {
+      "question_id": "Q52",
+      "category": "unanswerable",
+      "question": "What is the maximum payload size in megabytes for the Java SDK v3.0 bulk upsert method?",
+      "expected_answer": "UNANSWERABLE: The corpus covers the Python SDK v3.0 migration guide, not a Java SDK.",
+      "relevant_sources": []
+    },
+    {
+      "question_id": "Q53",
+      "category": "unanswerable",
+      "question": "How many FedRAMP High authorizations did Meridian Cloud receive in Q3 2025?",
+      "expected_answer": "UNANSWERABLE: FedRAMP authorization is not mentioned in the security and compliance policy.",
+      "relevant_sources": []
+    },
+    {
+      "question_id": "Q54",
+      "category": "unanswerable",
+      "question": "What GPU model does Meridian Cloud use for Cross-Encoder reranking inference?",
+      "expected_answer": "UNANSWERABLE: The corpus specifies the Cross-Encoder model name and latency/pricing, not the underlying GPU hardware.",
+      "relevant_sources": []
+    },
+    {
+      "question_id": "Q55",
+      "category": "unanswerable",
+      "question": "What was the exact Q4 2025 availability percentage for Developer Tier clusters?",
+      "expected_answer": "UNANSWERABLE: The annual reliability report provides quarterly breakdowns for Enterprise Dedicated and aggregate uptime for Growth Tier, not Developer Tier Q4 uptime.",
+      "relevant_sources": []
+    }
+  ]
+}

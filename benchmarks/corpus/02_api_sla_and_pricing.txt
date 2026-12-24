@@ -1,0 +1,27 @@
+MERIDIAN CLOUD PLATFORM — API SLA, RATE LIMITS, AND PRICING SPECIFICATION
+Effective Date: March 1, 2025
+Document ID: MCP-SPEC-2025-03
+
+1. SERVICE LEVEL AGREEMENTS (SLA)
+Meridian Cloud offers three commercial SLA tiers for HeliosDB managed clusters:
+- Developer Tier: Best-effort availability, no contractual uptime SLA, 10 GB max storage.
+- Growth Tier: 99.90% monthly uptime SLA, maximum 43.2 minutes unplanned downtime per month. Service credit of 10% applies if monthly availability falls below 99.90%.
+- Enterprise Dedicated Tier: 99.99% monthly uptime SLA, maximum 4.32 minutes unplanned downtime per month, multi-region active-active failover. Service credit of 25% applies below 99.99% and 50% below 99.90%.
+
+2. API RATE LIMITS AND ERROR CODES
+All API requests require a Bearer token issued by Meridian Identity Service.
+- Developer Tier: 60 queries per minute (QPM), 120 writes per minute, max payload 2 MB.
+- Growth Tier: 1,500 QPM, 3,000 writes per minute, max payload 16 MB.
+- Enterprise Tier: 25,000 QPM default (burst up to 40,000 QPM for 60 seconds), max payload 64 MB.
+
+Standard platform error codes:
+- ERR-401-TOKEN: Expired or malformed JWT bearer credential; rotate token via /v3/auth/refresh.
+- ERR-429-BURST: Client exceeded sustained QPM or burst quota; response includes Retry-After header in seconds.
+- ERR-503-SHARD: Target shard leader temporarily unavailable during raft election; safe for idempotent retry with exponential backoff starting at 250 ms.
+- ERR-413-BATCH: Bulk upsert payload exceeded tier megabyte limit or 1,000 vectors per request cap.
+
+3. USAGE-BASED PRICING (USD)
+- Vector Storage (HNSW In-Memory): $0.095 per GB-month on Growth; $0.080 per GB-month on Enterprise.
+- Query Units: $0.40 per 1 million dense queries; $0.65 per 1 million hybrid (dense + BM25) queries.
+- Cross-Encoder Reranking Add-on: $1.20 per 1 million reranked candidate pairs.
+- Cold Snapshot Storage (S3-backed): $0.021 per GB-month across all paid tiers.

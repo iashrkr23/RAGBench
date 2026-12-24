@@ -1,0 +1,15 @@
+MERIDIAN CLOUD SECURITY, ENCRYPTION, AND COMPLIANCE POLICY
+Policy Code: SEC-POL-4.2
+Last Audited: October 15, 2025
+
+1. ENCRYPTION STANDARDS
+All customer documents, chunks, and vector embeddings stored in HeliosDB are encrypted at rest using AES-256-GCM with customer-managed keys (CMK) supported on the Enterprise Dedicated Tier. Data in transit across public endpoints and internal inter-shard replication links must use TLS 1.3 with perfect forward secrecy; TLS 1.1 and TLS 1.2 are disabled on all production gateways as of June 1, 2024.
+
+2. KEY ROTATION AND ACCESS CONTROL
+Encryption keys managed by Meridian KMS rotate automatically every 90 days. Role-Based Access Control (RBAC) enforces least privilege across four built-in roles: Viewer, Indexer, Admin, and Auditor. Service account API tokens expire after 24 hours unless issued as scoped mTLS workload identities, which have a maximum lifetime of 7 days.
+
+3. COMPLIANCE CERTIFICATIONS AND DATA RESIDENCY
+Meridian Cloud holds active SOC 2 Type II, ISO/IEC 27001:2022, and HIPAA Business Associate Agreement (BAA) attestations. EU customer collections pinned to `eu-central-1` never replicate vector payloads or write-ahead logs outside the European Economic Area.
+
+4. DATA RETENTION AND GDPR DELETION
+Deleted collections enter a soft-delete quarantine for 7 days to guard against accidental removal, after which cryptographic erasure destroys all shard replicas and cold snapshots within 24 hours. Formal GDPR Article 17 erasure requests submitted via the compliance portal are completed end-to-end within 72 hours, including backup purge verification.

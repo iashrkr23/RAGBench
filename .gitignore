@@ -1,0 +1,41 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment variables & secrets (NEVER commit API keys)
+.env
+.env.local
+
+# Local vector database & uploaded runtime data
+data/chroma/
+data/uploads/
+*.sqlite3
+*.db
+
+# Logs & caches
+logs/
+*.log
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Generated experiment artifacts (keep folder structure via .gitkeep)
+benchmarks/results/*.json
+benchmarks/results/*.csv
+benchmarks/results/*.md
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

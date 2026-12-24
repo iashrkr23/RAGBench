@@ -1,0 +1,15 @@
+services:
+  ragbench-ui:
+    build: .
+    container_name: ragbench-dashboard
+    ports:
+      - "8501:8501"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - RAGBENCH_CHROMA_DIR=/app/data/chroma
+    volumes:
+      - ./data:/app/data
+      - ./benchmarks/results:/app/benchmarks/results
+    restart: unless-stopped

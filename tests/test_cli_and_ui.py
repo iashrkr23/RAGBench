@@ -1,0 +1,98 @@
+"""Smoke tests for CLI runner and Streamlit dashboard chart/module integration."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from ragbench import cli
+from ragbench.core.models import RetrievedChunk
+from ragbench.evaluation import ExperimentRunner, load_benchmark_dataset, summary_dataframe
+from ragbench.ingestion import DocumentLoader
+from ragbench.ui import app as ui_app
+from ragbench.ui import charts as ui_charts
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CORPUS_DIR = PROJECT_ROOT / "benchmarks" / "corpus"
+DATASET_PATH = PROJECT_ROOT / "benchmarks" / "datasets" / "ragbench_benchmark_v1.json"
+
+
+class _SmokeEmbedder:
+    def embed_texts(self, texts: list[str]) -> np.ndarray:
+        rows = []
+        for t in texts:
+            v = np.zeros(64, dtype=np.float32)
+            for tok in t.lower().split():
+                v[hash(tok) % 64] += 1.0
+            n = float(np.linalg.norm(v))
+            rows.append(v / n if n > 0 else v)
+        return np.vstack(rows)
+
+    def embed_query(self, query: str) -> np.ndarray:
+        return self.embed_texts([query])[0]
+
+
+class _SmokeReranker:
+    def rerank(self, query: str, candidates: list[RetrievedChunk], top_k: int = 5) -> list[RetrievedChunk]:
+        return candidates[:top_k]
+
+
+def test_ui_charts_generate_valid_altair_specs(tmp_path: Path) -> None:
+    from ragbench.core.config import AppConfig
+
+    docs = DocumentLoader().load_directory(CORPUS_DIR)
+    dataset = load_benchmark_dataset(DATASET_PATH)
+    runner = ExperimentRunner(
+        app_config=AppConfig(),
+        embedder=_SmokeEmbedder(),
+        reranker=_SmokeReranker(),
+        in_memory_store=True,
+    )
+    results = runner.run_all(
+        documents=docs,
+        dataset=dataset,
+        strategies=("baseline", "hybrid"),
+        results_dir=tmp_path,
+    )
+    df = summary_dataframe(results)
+    assert ui_charts.retrieval_comparison_chart(df).to_dict()["mark"]
+    assert ui_charts.latency_breakdown_chart(df).to_dict()["mark"]
+    assert ui_charts.category_performance_chart(results).to_dict()["mark"]
+    assert ui_charts.history_trend_chart(df).to_dict()["mark"]
+    assert callable(ui_app.main)
+
+
+def test_cli_main_generates_reports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class _PatchedRunner(ExperimentRunner):
+        def __init__(self, app_config, **kwargs):
+            super().__init__(
+                app_config=app_config,
+                embedder=_SmokeEmbedder(),
+                reranker=_SmokeReranker(),
+                in_memory_store=True,
+            )
+
+    monkeypatch.setattr(cli, "ExperimentRunner", _PatchedRunner)
+    exit_code = cli.main(
+        [
+            "--corpus",
+            str(CORPUS_DIR),
+            "--dataset",
+            str(DATASET_PATH),
+            "--strategies",
+            "baseline",
+            "hybrid",
+            "--gate-strategy",
+            "hybrid",
+            "--output-dir",
+            str(tmp_path),
+        ]
+    )
+    assert exit_code == 0
+    assert (tmp_path / "latest_comparison.csv").exists()
+    assert (tmp_path / "latest_report.md").exists()
+    assert (tmp_path / "latest_gate_report.json").exists()
