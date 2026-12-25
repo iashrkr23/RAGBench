@@ -5,7 +5,6 @@ from __future__ import annotations
 from io import BytesIO
 from pathlib import Path
 
-import fitz  # PyMuPDF used solely to generate real test PDF fixtures
 import pytest
 from docx import Document as DocxDocument
 
@@ -16,15 +15,69 @@ from ragbench.ingestion import (
 )
 
 
+def _escape_pdf_text(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
 def _make_pdf_bytes(pages_text: list[str]) -> bytes:
-    pdf = fitz.open()
-    for text in pages_text:
-        page = pdf.new_page()
-        page.insert_text((72, 72), text)
-    pdf.set_metadata({"title": "Test PDF Spec", "author": "RAGBench"})
-    data = pdf.tobytes()
-    pdf.close()
-    return data
+    """Build a valid minimal multi-page PDF 1.4 byte stream without external PDF writers."""
+    objects: list[bytes] = []
+    # 1: Catalog, 2: Pages, 3: Font, 4: Info
+    page_obj_ids = [5 + i * 2 for i in range(len(pages_text))]
+    kids_str = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+
+    objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    objects.append(
+        f"2 0 obj\n<< /Type /Pages /Kids [{kids_str}] /Count {len(pages_text)} >>\nendobj\n".encode(
+            "ascii"
+        )
+    )
+    objects.append(
+        b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n"
+    )
+    objects.append(
+        b"4 0 obj\n<< /Title (Test PDF Spec) /Author (RAGBench) >>\nendobj\n"
+    )
+
+    for idx, text in enumerate(pages_text):
+        page_id = 5 + idx * 2
+        content_id = page_id + 1
+        stream_str = f"BT\n/F1 12 Tf\n72 720 Td\n({_escape_pdf_text(text)}) Tj\nET\n"
+        stream_bytes = stream_str.encode("latin-1", errors="replace")
+        objects.append(
+            (
+                f"{page_id} 0 obj\n"
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>\n"
+                f"endobj\n"
+            ).encode("ascii")
+        )
+        objects.append(
+            (
+                f"{content_id} 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n"
+            ).encode("ascii")
+            + stream_bytes
+            + b"endstream\nendobj\n"
+        )
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(out))
+        out.extend(obj)
+
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        (
+            f"trailer\n<< /Size {len(offsets)} /Root 1 0 R /Info 4 0 R >>\n"
+            f"startxref\n{xref_pos}\n%%EOF\n"
+        ).encode("ascii")
+    )
+    return bytes(out)
 
 
 def _make_docx_bytes() -> bytes:

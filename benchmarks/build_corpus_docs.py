@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import textwrap
 
-import fitz
 from docx import Document as DocxDocument
 
 CORPUS_DIR = Path(__file__).resolve().parent / "corpus"
@@ -110,20 +110,91 @@ def build_pdf_report(output_path: Path) -> None:
         ),
     ]
 
-    pdf = fitz.open()
-    for page_text in pages:
-        page = pdf.new_page()
-        rect = fitz.Rect(54, 54, 540, 760)
-        page.insert_textbox(rect, page_text, fontsize=11, fontname="helv")
-    pdf.set_metadata(
-        {
-            "title": "Meridian Cloud Annual Reliability & Benchmark Report 2025",
-            "author": "Meridian SRE Team",
-        }
-    )
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    pdf.save(output_path)
-    pdf.close()
+    pdf_bytes = _render_text_pages_pdf(
+        pages=pages,
+        title="Meridian Cloud Annual Reliability & Benchmark Report 2025",
+        author="Meridian SRE Team",
+    )
+    output_path.write_bytes(pdf_bytes)
+
+
+def _escape_pdf_literal(text: str) -> str:
+    ascii_text = text.replace("—", "-").encode("latin-1", errors="replace").decode("latin-1")
+    return ascii_text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _render_text_pages_pdf(pages: list[str], title: str, author: str) -> bytes:
+    """Render multi-page text into a valid PDF 1.4 document using only stdlib."""
+    objects: list[bytes] = []
+    page_obj_ids = [5 + i * 2 for i in range(len(pages))]
+    kids_str = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+
+    objects.append(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    objects.append(
+        f"2 0 obj\n<< /Type /Pages /Kids [{kids_str}] /Count {len(pages)} >>\nendobj\n".encode(
+            "ascii"
+        )
+    )
+    objects.append(
+        b"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n"
+    )
+    objects.append(
+        f"4 0 obj\n<< /Title ({_escape_pdf_literal(title)}) /Author ({_escape_pdf_literal(author)}) >>\nendobj\n".encode(
+            "latin-1"
+        )
+    )
+
+    for idx, page_text in enumerate(pages):
+        page_id = 5 + idx * 2
+        content_id = page_id + 1
+        wrapped_lines: list[str] = []
+        for raw_line in page_text.splitlines():
+            if not raw_line.strip():
+                wrapped_lines.append("")
+            else:
+                wrapped_lines.extend(textwrap.wrap(raw_line, width=82))
+
+        commands = ["BT", "/F1 11 Tf", "54 740 Td", "14 TL"]
+        for line in wrapped_lines:
+            commands.append(f"({_escape_pdf_literal(line)}) Tj T*")
+        commands.append("ET")
+        stream_bytes = ("\n".join(commands) + "\n").encode("latin-1", errors="replace")
+
+        objects.append(
+            (
+                f"{page_id} 0 obj\n"
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>\n"
+                f"endobj\n"
+            ).encode("ascii")
+        )
+        objects.append(
+            (f"{content_id} 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n").encode(
+                "ascii"
+            )
+            + stream_bytes
+            + b"endstream\nendobj\n"
+        )
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(out))
+        out.extend(obj)
+
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        (
+            f"trailer\n<< /Size {len(offsets)} /Root 1 0 R /Info 4 0 R >>\n"
+            f"startxref\n{xref_pos}\n%%EOF\n"
+        ).encode("ascii")
+    )
+    return bytes(out)
 
 
 if __name__ == "__main__":
