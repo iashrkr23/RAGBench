@@ -51,12 +51,16 @@ class EmbeddingConfig:
     model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
     batch_size: int = 32
     normalize_embeddings: bool = True
+    device: str = "auto"
+    enable_query_cache: bool = True
 
     def __post_init__(self) -> None:
         if not self.model_name.strip():
             raise ValueError("embedding.model_name cannot be empty.")
         if self.batch_size <= 0:
             raise ValueError("embedding.batch_size must be positive.")
+        if self.device not in {"auto", "cpu", "cuda", "mps"}:
+            raise ValueError("embedding.device must be 'auto', 'cpu', 'cuda', or 'mps'.")
 
 
 @dataclass
@@ -105,12 +109,19 @@ class RerankingConfig:
 
     model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     top_k: int = 5
+    batch_size: int = 32
+    device: str = "auto"
+    enable_cache: bool = True
 
     def __post_init__(self) -> None:
         if not self.model_name.strip():
             raise ValueError("reranking.model_name cannot be empty.")
         if self.top_k <= 0:
             raise ValueError("reranking.top_k must be positive.")
+        if self.batch_size <= 0:
+            raise ValueError("reranking.batch_size must be positive.")
+        if self.device not in {"auto", "cpu", "cuda", "mps"}:
+            raise ValueError("reranking.device must be 'auto', 'cpu', 'cuda', or 'mps'.")
 
 
 @dataclass

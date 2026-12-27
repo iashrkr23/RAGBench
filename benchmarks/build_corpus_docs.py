@@ -65,6 +65,54 @@ def build_docx_guide(output_path: Path) -> None:
     doc.save(output_path)
 
 
+def build_quantization_docx(output_path: Path) -> None:
+    """Create 11_gpu_acceleration_and_quantization.docx covering quantization and batching."""
+    doc = DocxDocument()
+    doc.core_properties.title = "HeliosDB GPU Acceleration and Vector Quantization Guide"
+    doc.core_properties.author = "Meridian Systems Engineering"
+
+    doc.add_heading("Vector Quantization Modes in HeliosDB", level=1)
+    doc.add_paragraph(
+        "Published: October 2, 2025. HeliosDB supports three quantization modes to balance "
+        "RAM consumption and retrieval recall@5: FP32 (uncompressed), SQ8 (8-bit scalar quantization), "
+        "PQ8 (product quantization), and upcoming Binary Quantization (BQ) in v4.0."
+    )
+    doc.add_paragraph(
+        "SQ8 reduces memory usage by 75% (from 4 bytes to 1 byte per dimension) while keeping "
+        "recall@10 within 0.4% of FP32. When oversampling factor 3x is enabled with rescoring, "
+        "SQ8 recovers 99.8% of FP32 NDCG@5."
+    )
+
+    doc.add_page_break()
+
+    doc.add_heading("CPU vs GPU Inference and Batch Tuning", level=1)
+    doc.add_paragraph(
+        "Cross-Encoder reranking and embedding generation scale substantially with batching "
+        "and GPU acceleration. On an NVIDIA L4 GPU with FP16 enabled, Cross-Encoder reranking "
+        "for 20 candidates takes 8.4 ms (batch_size=32) compared to 64.0 ms on an 8-vCPU host."
+    )
+
+    table = doc.add_table(rows=4, cols=4)
+    headers = ["Hardware Profile", "Rerank Batch Size", "P50 Rerank (20 cands)", "P99 Rerank (20 cands)"]
+    rows_data = [
+        ["8-vCPU (FP32)", "8", "112.0 ms", "218.0 ms"],
+        ["8-vCPU (FP32)", "32", "64.0 ms", "142.0 ms"],
+        ["NVIDIA L4 GPU (FP16)", "32", "8.4 ms", "16.5 ms"],
+    ]
+    for col_idx, header in enumerate(headers):
+        table.cell(0, col_idx).text = header
+    for row_idx, row_vals in enumerate(rows_data, start=1):
+        for col_idx, val in enumerate(row_vals):
+            table.cell(row_idx, col_idx).text = val
+
+    doc.add_paragraph(
+        "Candidate-K Tuning Rule: Increasing reranker candidate_k beyond 25 raises P99 CPU latency "
+        "above 180 ms while yielding less than +0.5% NDCG@5 improvement on collections under 1 million chunks."
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(output_path)
+
+
 def build_pdf_report(output_path: Path) -> None:
     """Create 06_annual_reliability_report.pdf with 3 structured pages."""
     pages = [
@@ -115,6 +163,42 @@ def build_pdf_report(output_path: Path) -> None:
         pages=pages,
         title="Meridian Cloud Annual Reliability & Benchmark Report 2025",
         author="Meridian SRE Team",
+    )
+    output_path.write_bytes(pdf_bytes)
+
+
+def build_audit_pdf(output_path: Path) -> None:
+    """Create 12_quarterly_compliance_audit_2025.pdf with 2 structured pages."""
+    pages = [
+        (
+            "MERIDIAN CLOUD QUARTERLY COMPLIANCE & PENETRATION AUDIT 2025\n"
+            "Page 1 - Security Testing & Key Rotation Verification\n\n"
+            "Audit Period: January 1, 2025 - December 10, 2025 | Auditor: Verisec Assurance LLP\n\n"
+            "External penetration testing conducted on July 21-25, 2025 identified 0 critical "
+            "and 0 high-severity vulnerabilities, plus 2 low-severity informational findings "
+            "resolved within 48 hours.\n\n"
+            "Automated KMS Key Rotation Verification:\n"
+            "- Q1-Q4 2025 KMS rotation compliance rate: 100% (all 14 regions rotated within 90-day policy).\n"
+            "- TLS Gateway Audit: 0 production gateways accepted TLS 1.1 or TLS 1.2 connections.\n"
+            "- RBAC Policy Check: 1,420 service account tokens inspected; max TTL verified at 24 hours "
+            "for standard tokens and 7 days for mTLS workload identities."
+        ),
+        (
+            "Page 2 - GDPR Article 17 & Sub-Processor Attestation\n\n"
+            "During FY2025, Meridian Cloud processed 318 formal GDPR Article 17 erasure requests. "
+            "Median end-to-end completion time was 19.4 hours and maximum completion time was "
+            "54.2 hours, well inside the 72-hour SLA commitment.\n\n"
+            "Approved Infrastructure Sub-Processors:\n"
+            "- Amazon Web Services (AWS): IaaS compute and S3 cold snapshot storage (US & EEA regions).\n"
+            "- Cloudflare Inc.: Edge WAF and DDoS mitigation (metadata headers only; no vector payloads).\n"
+            "- Datadog Inc.: Operational telemetry aggregation (PII-scrubbed metric streams only)."
+        ),
+    ]
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    pdf_bytes = _render_text_pages_pdf(
+        pages=pages,
+        title="Meridian Cloud Quarterly Compliance & Penetration Audit 2025",
+        author="Verisec Assurance LLP",
     )
     output_path.write_bytes(pdf_bytes)
 
@@ -200,4 +284,6 @@ def _render_text_pages_pdf(pages: list[str], title: str, author: str) -> bytes:
 if __name__ == "__main__":
     build_docx_guide(CORPUS_DIR / "05_sdk_migration_guide.docx")
     build_pdf_report(CORPUS_DIR / "06_annual_reliability_report.pdf")
+    build_quantization_docx(CORPUS_DIR / "11_gpu_acceleration_and_quantization.docx")
+    build_audit_pdf(CORPUS_DIR / "12_quarterly_compliance_audit_2025.pdf")
     print("Generated DOCX and PDF benchmark corpus files successfully.")

@@ -14,19 +14,35 @@ from ragbench.core.logging_config import get_logger
 from ragbench.core.models import Chunk, Document, RAGResponse, RetrievedChunk
 from ragbench.embeddings import SentenceTransformerEmbedder
 from ragbench.generation import GeminiGenerator
+from ragbench.pipeline.router import AdaptiveQueryRouter, RoutingDecision
 from ragbench.reranking import CrossEncoderReranker
-from ragbench.retrieval import BM25Retriever, DenseRetriever, HybridRRFRetriever
+from ragbench.retrieval import (
+    BM25Retriever,
+    ContextualChunkEnricher,
+    DenseRetriever,
+    HyDERetriever,
+    HybridRRFRetriever,
+    MultiQueryRetriever,
+    reciprocal_rank_fusion,
+)
 from ragbench.vectorstore import ChromaVectorStore
 
 logger = get_logger(__name__)
 
-StrategyName = Literal["baseline", "semantic", "hybrid", "hybrid_rerank"]
+StrategyName = Literal[
+    "baseline",
+    "semantic",
+    "hybrid",
+    "hybrid_rerank",
+    "adaptive_router",
+]
 
 STRATEGY_LABELS: dict[str, str] = {
     "baseline": "A. Baseline RAG",
     "semantic": "B. Semantic RAG",
     "hybrid": "C. Hybrid RAG (RRF)",
     "hybrid_rerank": "D. Hybrid + Cross-Encoder Rerank",
+    "adaptive_router": "E. Adaptive Retrieval Router",
 }
 
 
@@ -47,6 +63,15 @@ class PipelineSettings:
     dense_weight: float = 0.5
     bm25_weight: float = 0.5
     rerank_top_k: int = 5
+    rerank_batch_size: int = 32
+    use_hyde: bool = False
+    use_multi_query: bool = False
+    use_contextual_chunks: bool = False
+    use_llm_query_expansion: bool = False
+    multi_query_count: int = 3
+    hyde_blend_weight: float = 0.35
+    router_latency_sensitive: bool = False
+    enable_query_cache: bool = True
 
     def __post_init__(self) -> None:
         if self.strategy not in STRATEGY_LABELS:
@@ -59,6 +84,8 @@ class PipelineSettings:
             raise ValueError("Require 0 < top_k <= candidate_k.")
         if self.rerank_top_k <= 0:
             raise ValueError("rerank_top_k must be positive.")
+        if self.rerank_batch_size <= 0:
+            raise ValueError("rerank_batch_size must be positive.")
 
     @classmethod
     def from_app_config(
@@ -81,6 +108,8 @@ class PipelineSettings:
             "dense_weight": config.retrieval.dense_weight,
             "bm25_weight": config.retrieval.bm25_weight,
             "rerank_top_k": config.reranking.top_k,
+            "rerank_batch_size": config.reranking.batch_size,
+            "enable_query_cache": config.reranking.enable_cache,
         }
         params.update({k: v for k, v in overrides.items() if v is not None})
         return cls(**params)
@@ -103,7 +132,7 @@ class IndexStats:
 
 
 class RAGPipeline:
-    """End-to-end configurable RAG pipeline supporting strategies A, B, C, and D."""
+    """End-to-end configurable RAG pipeline supporting strategies A-D, advanced modules, and router."""
 
     def __init__(
         self,
@@ -120,9 +149,15 @@ class RAGPipeline:
         self.embedder = embedder or SentenceTransformerEmbedder.from_config(
             self.app_config.embedding
         )
+        needs_reranker = settings.strategy in {"hybrid_rerank", "adaptive_router"}
         self.reranker = reranker or (
-            CrossEncoderReranker.from_config(self.app_config.reranking)
-            if settings.strategy == "hybrid_rerank"
+            CrossEncoderReranker(
+                model_name=self.app_config.reranking.model_name,
+                batch_size=settings.rerank_batch_size,
+                device=self.app_config.reranking.device,
+                enable_cache=settings.enable_query_cache,
+            )
+            if needs_reranker
             else None
         )
         self.generator = generator or GeminiGenerator.from_config(
@@ -152,6 +187,19 @@ class RAGPipeline:
             bm25_weight=settings.bm25_weight,
             candidate_k=settings.candidate_k,
         )
+        self.hyde_retriever = HyDERetriever(
+            embedder=self.embedder,
+            vector_store=self.vector_store,
+            generator=self.generator,
+            blend_query_weight=settings.hyde_blend_weight,
+            use_llm=settings.use_llm_query_expansion,
+        )
+        self.contextual_enricher = ContextualChunkEnricher()
+        self.router = AdaptiveQueryRouter(
+            default_candidate_k=settings.candidate_k,
+            enable_hyde_on_conceptual=settings.use_hyde,
+            latency_sensitive=settings.router_latency_sensitive,
+        )
         self._chunks: list[Chunk] = []
 
     @property
@@ -177,7 +225,7 @@ class RAGPipeline:
         documents: list[Document],
         reset: bool = True,
     ) -> IndexStats:
-        """Chunk, embed, and index documents into vector and BM25 stores."""
+        """Chunk, optionally contextualize, embed, and index documents into vector and BM25 stores."""
         t0 = time.perf_counter()
         if reset:
             self.vector_store.reset()
@@ -188,20 +236,23 @@ class RAGPipeline:
         if not chunks:
             raise ValueError("No chunks produced from input documents.")
 
+        if self.settings.use_contextual_chunks:
+            chunks = self.contextual_enricher.enrich_chunks(chunks, documents=documents)
+
         embeddings = self.embedder.embed_texts([c.text for c in chunks])
         self.vector_store.add_chunks(chunks, embeddings)
 
-        # Build BM25 index whenever hybrid retrieval may be inspected or used
         self._chunks = chunks
         self.bm25_retriever.index(chunks)
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         logger.info(
-            "Pipeline '%s' indexed %d docs into %d chunks in %.1f ms",
+            "Pipeline '%s' indexed %d docs into %d chunks in %.1f ms (contextual=%s)",
             self.settings.strategy,
             len(documents),
             len(chunks),
             elapsed_ms,
+            self.settings.use_contextual_chunks,
         )
         return IndexStats(
             strategy=self.settings.strategy,
@@ -211,51 +262,160 @@ class RAGPipeline:
             indexing_latency_ms=elapsed_ms,
         )
 
+    def _run_base_retrieval(
+        self,
+        query: str,
+        strategy: str,
+        fetch_k: int,
+        candidate_k: int,
+        dense_weight: float,
+        bm25_weight: float,
+        use_hyde: bool,
+        use_multi_query: bool,
+    ) -> list[RetrievedChunk]:
+        """Execute dense/hybrid/HyDE/multi-query candidate retrieval cleanly."""
+        if strategy in {"baseline", "semantic"}:
+            if use_hyde:
+                base = self.hyde_retriever
+            else:
+                base = self.dense_retriever
+
+            if use_multi_query:
+                mq = MultiQueryRetriever(
+                    base_retriever=base,
+                    generator=self.generator,
+                    num_queries=self.settings.multi_query_count,
+                    rrf_k=self.settings.rrf_k,
+                    use_llm=self.settings.use_llm_query_expansion,
+                )
+                return mq.retrieve(query, top_k=fetch_k, per_query_k=max(fetch_k, candidate_k))
+            return base.retrieve(query, top_k=fetch_k)
+
+        # Hybrid / Hybrid + Rerank path
+        class _DynamicHybrid:
+            def __init__(self, outer: RAGPipeline) -> None:
+                self.outer = outer
+
+            def retrieve(self, q: str, top_k: int = 5) -> list[RetrievedChunk]:
+                eff_cand = max(top_k, candidate_k)
+                if use_hyde:
+                    dense_hits = self.outer.hyde_retriever.retrieve(q, top_k=eff_cand)
+                else:
+                    dense_hits = self.outer.dense_retriever.retrieve(q, top_k=eff_cand)
+                bm25_hits = self.outer.bm25_retriever.retrieve(q, top_k=eff_cand)
+                return reciprocal_rank_fusion(
+                    dense_results=dense_hits,
+                    bm25_results=bm25_hits,
+                    rrf_k=self.outer.settings.rrf_k,
+                    dense_weight=dense_weight,
+                    bm25_weight=bm25_weight,
+                    top_k=top_k,
+                )
+
+        dyn = _DynamicHybrid(self)
+        if use_multi_query:
+            mq = MultiQueryRetriever(
+                base_retriever=dyn,
+                generator=self.generator,
+                num_queries=self.settings.multi_query_count,
+                rrf_k=self.settings.rrf_k,
+                use_llm=self.settings.use_llm_query_expansion,
+            )
+            return mq.retrieve(query, top_k=fetch_k, per_query_k=max(fetch_k, candidate_k))
+        return dyn.retrieve(query, top_k=fetch_k)
+
     def retrieve(
         self,
         query: str,
         top_k: int | None = None,
-    ) -> tuple[list[RetrievedChunk], float, float]:
-        """Run retrieval (and reranking for Config D) returning (chunks, retrieval_ms, rerank_ms)."""
+        return_decision: bool = False,
+    ) -> tuple[Any, ...]:
+        """Run retrieval (+ reranking when applicable).
+
+        Returns (chunks, retrieval_ms, rerank_ms) by default, or appends
+        RoutingDecision | None when `return_decision=True`.
+        """
         if not self._chunks and self.vector_store.count() == 0:
             raise RuntimeError("Pipeline has no indexed documents. Call index_documents() first.")
 
+        decision: RoutingDecision | None = None
+        if self.settings.strategy == "adaptive_router":
+            decision = self.router.route(query)
+            active_strategy = decision.selected_strategy
+            use_hyde = decision.use_hyde or self.settings.use_hyde
+            use_multi_query = decision.use_multi_query or self.settings.use_multi_query
+            dense_weight = decision.dense_weight
+            bm25_weight = decision.bm25_weight
+            base_cand_k = decision.candidate_k
+        else:
+            active_strategy = self.settings.strategy
+            use_hyde = self.settings.use_hyde
+            use_multi_query = self.settings.use_multi_query
+            dense_weight = self.settings.dense_weight
+            bm25_weight = self.settings.bm25_weight
+            base_cand_k = self.settings.candidate_k
+
         effective_top_k = top_k or (
             self.settings.rerank_top_k
-            if self.settings.strategy == "hybrid_rerank"
+            if active_strategy == "hybrid_rerank"
             else self.settings.top_k
         )
+        candidate_k = max(effective_top_k, base_cand_k)
 
         t_ret = time.perf_counter()
-        if self.settings.strategy in {"baseline", "semantic"}:
-            results = self.dense_retriever.retrieve(query, top_k=effective_top_k)
-            retrieval_ms = (time.perf_counter() - t_ret) * 1000.0
-            return results, retrieval_ms, 0.0
-
-        if self.settings.strategy == "hybrid":
-            results = self.hybrid_retriever.retrieve(
-                query,
-                top_k=effective_top_k,
-                candidate_k=max(effective_top_k, self.settings.candidate_k),
+        if active_strategy in {"baseline", "semantic", "hybrid"}:
+            results = self._run_base_retrieval(
+                query=query,
+                strategy=active_strategy,
+                fetch_k=effective_top_k,
+                candidate_k=candidate_k,
+                dense_weight=dense_weight,
+                bm25_weight=bm25_weight,
+                use_hyde=use_hyde,
+                use_multi_query=use_multi_query,
             )
             retrieval_ms = (time.perf_counter() - t_ret) * 1000.0
+            if return_decision:
+                return results, retrieval_ms, 0.0, decision
             return results, retrieval_ms, 0.0
 
-        # Strategy D: Hybrid candidate set -> Cross-Encoder reranking
-        candidate_k = max(effective_top_k, self.settings.candidate_k)
-        candidates = self.hybrid_retriever.retrieve(
-            query,
-            top_k=candidate_k,
+        # Hybrid candidate set -> Cross-Encoder reranking
+        candidates = self._run_base_retrieval(
+            query=query,
+            strategy="hybrid",
+            fetch_k=candidate_k,
             candidate_k=candidate_k,
+            dense_weight=dense_weight,
+            bm25_weight=bm25_weight,
+            use_hyde=use_hyde,
+            use_multi_query=use_multi_query,
         )
         retrieval_ms = (time.perf_counter() - t_ret) * 1000.0
 
         if self.reranker is None:
-            self.reranker = CrossEncoderReranker.from_config(self.app_config.reranking)
+            self.reranker = CrossEncoderReranker(
+                model_name=self.app_config.reranking.model_name,
+                batch_size=self.settings.rerank_batch_size,
+                device=self.app_config.reranking.device,
+                enable_cache=self.settings.enable_query_cache,
+            )
 
         t_rerank = time.perf_counter()
-        reranked = self.reranker.rerank(query, candidates, top_k=effective_top_k)
+        try:
+            reranked = self.reranker.rerank(
+                query,
+                candidates,
+                top_k=effective_top_k,
+                batch_size=self.settings.rerank_batch_size,
+                use_cache=self.settings.enable_query_cache,
+            )
+        except TypeError:
+            # Backward-compatible support for minimal mock rerankers in tests
+            reranked = self.reranker.rerank(query, candidates, top_k=effective_top_k)
         rerank_ms = (time.perf_counter() - t_rerank) * 1000.0
+
+        if return_decision:
+            return reranked, retrieval_ms, rerank_ms, decision
         return reranked, retrieval_ms, rerank_ms
 
     def query(
@@ -267,7 +427,11 @@ class RAGPipeline:
     ) -> RAGResponse:
         """Execute full retrieval (+ reranking) + generation pipeline."""
         t_total = time.perf_counter()
-        retrieved, retrieval_ms, rerank_ms = self.retrieve(query_text, top_k=top_k)
+        retrieved, retrieval_ms, rerank_ms, decision = self.retrieve(
+            query_text,
+            top_k=top_k,
+            return_decision=True,
+        )
 
         if generate:
             gen = self.generator.generate(
@@ -298,6 +462,18 @@ class RAGPipeline:
             gen_mode = "retrieval_only"
 
         total_ms = (time.perf_counter() - t_total) * 1000.0
+        meta: dict[str, Any] = {
+            "strategy_label": STRATEGY_LABELS[self.settings.strategy],
+            "chunking_mode": self.settings.chunking_mode,
+            "generation_mode": gen_mode,
+            "settings_fingerprint": self.settings.fingerprint(),
+            "use_hyde": self.settings.use_hyde,
+            "use_multi_query": self.settings.use_multi_query,
+            "use_contextual_chunks": self.settings.use_contextual_chunks,
+        }
+        if decision is not None:
+            meta["routing_decision"] = decision.to_dict()
+
         return RAGResponse(
             query=query_text,
             config_name=self.settings.strategy,
@@ -313,10 +489,5 @@ class RAGPipeline:
             total_tokens=total_tokens,
             estimated_cost_usd=cost_usd,
             model_name=model_name,
-            metadata={
-                "strategy_label": STRATEGY_LABELS[self.settings.strategy],
-                "chunking_mode": self.settings.chunking_mode,
-                "generation_mode": gen_mode,
-                "settings_fingerprint": self.settings.fingerprint(),
-            },
+            metadata=meta,
         )

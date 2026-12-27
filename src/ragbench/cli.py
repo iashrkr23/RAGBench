@@ -1,4 +1,4 @@
-"""Command-line interface for running RAGBench benchmarks and CI quality gates."""
+"""Command-line interface for running RAGBench benchmarks, ablations, and CI quality gates."""
 
 from __future__ import annotations
 
@@ -9,7 +9,10 @@ from pathlib import Path
 
 from ragbench.core import load_config, setup_logging
 from ragbench.evaluation import (
+    ABLATION_GROUPS,
     ALL_STRATEGIES,
+    EXTENDED_STRATEGIES,
+    AblationRunner,
     ExperimentRunner,
     check_quality_gates,
     load_benchmark_dataset,
@@ -23,7 +26,7 @@ from ragbench.pipeline import StrategyName
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="ragbench",
-        description="Run RAGBench retrieval and RAG evaluation benchmarks.",
+        description="Run RAGBench retrieval, ablation, and RAG evaluation benchmarks.",
     )
     parser.add_argument(
         "--config",
@@ -46,13 +49,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--strategies",
         nargs="+",
-        choices=list(ALL_STRATEGIES),
+        choices=list(EXTENDED_STRATEGIES),
         default=list(ALL_STRATEGIES),
         help="RAG configurations to benchmark.",
     )
     parser.add_argument(
         "--gate-strategy",
-        choices=list(ALL_STRATEGIES),
+        choices=list(EXTENDED_STRATEGIES),
         default="hybrid_rerank",
         help="Strategy evaluated against quality gate thresholds and regressions.",
     )
@@ -89,6 +92,21 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Exit with non-zero status code if quality gates or regression checks fail.",
     )
+    parser.add_argument("--use-hyde", action="store_true", help="Enable HyDE retrieval.")
+    parser.add_argument("--use-multi-query", action="store_true", help="Enable Multi-Query retrieval.")
+    parser.add_argument("--use-contextual", action="store_true", help="Enable Contextual chunk enrichment.")
+    parser.add_argument(
+        "--ablation",
+        action="store_true",
+        help="Run controlled ablation studies instead of standard strategy comparison.",
+    )
+    parser.add_argument(
+        "--ablation-groups",
+        nargs="+",
+        choices=list(ABLATION_GROUPS),
+        default=list(ABLATION_GROUPS),
+        help="Ablation study groups to run when --ablation is set.",
+    )
     return parser.parse_args(argv)
 
 
@@ -100,12 +118,48 @@ def main(argv: list[str] | None = None) -> int:
     docs = DocumentLoader().load_directory(args.corpus)
     dataset = load_benchmark_dataset(args.dataset)
 
+    if args.ablation:
+        ablation_runner = AblationRunner(app_config=config, in_memory_store=True)
+        report = ablation_runner.run(
+            documents=docs,
+            dataset=dataset,
+            groups=tuple(args.ablation_groups),
+            output_dir=args.output_dir,
+        )
+        df = report.to_dataframe()
+        print("\n=== RAGBench Ablation Study Results ===")
+        cols = [
+            c
+            for c in (
+                "study_group",
+                "variant_name",
+                "precision@5",
+                "recall@5",
+                "mrr",
+                "ndcg@5",
+                "delta_ndcg@5",
+                "p50_total_ms",
+                "p95_total_ms",
+                "p99_total_ms",
+                "chunk_count",
+            )
+            if c in df.columns
+        ]
+        print(df[cols].to_string(index=False))
+        return 0
+
     runner = ExperimentRunner(app_config=config, in_memory_store=True)
     strategies: tuple[StrategyName, ...] = tuple(args.strategies)
+    overrides = {
+        "use_hyde": args.use_hyde,
+        "use_multi_query": args.use_multi_query,
+        "use_contextual_chunks": args.use_contextual,
+    }
     results = runner.run_all(
         documents=docs,
         dataset=dataset,
         strategies=strategies,
+        settings_overrides=overrides,
         run_generation=args.run_generation,
         run_ragas=args.run_ragas,
         results_dir=args.output_dir,
@@ -125,8 +179,9 @@ def main(argv: list[str] | None = None) -> int:
             "recall@5",
             "mrr",
             "ndcg@5",
-            "mean_retrieval_ms",
-            "mean_rerank_ms",
+            "p50_total_ms",
+            "p95_total_ms",
+            "p99_total_ms",
             "chunk_count",
         )
         if c in df.columns
@@ -146,7 +201,6 @@ def main(argv: list[str] | None = None) -> int:
             json.loads(args.baseline_json.read_text(encoding="utf-8"))
         )
     else:
-        # Compare against earlier saved run of the same strategy if available
         history = [
             r
             for r in load_experiment_history(args.output_dir)

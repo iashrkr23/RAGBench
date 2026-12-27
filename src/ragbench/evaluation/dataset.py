@@ -13,9 +13,13 @@ VALID_CATEGORIES: frozenset[str] = frozenset(
         "semantic_paraphrase",
         "multi_document",
         "numerical_date",
+        "partially_answerable",
+        "ambiguous",
         "unanswerable",
     }
 )
+
+VALID_DIFFICULTIES: frozenset[str] = frozenset({"easy", "medium", "hard"})
 
 
 @dataclass(frozen=True)
@@ -36,6 +40,8 @@ class BenchmarkQuestion:
     question: str
     expected_answer: str
     relevant_sources: list[EvidenceReference] = field(default_factory=list)
+    difficulty: str = "medium"
+    hard_negative_trap: str = ""
 
     @property
     def is_answerable(self) -> bool:
@@ -115,6 +121,12 @@ def load_benchmark_dataset(path: Path | str) -> BenchmarkDataset:
                 f"Unanswerable question '{qid}' must not define relevant_sources."
             )
 
+        difficulty = str(item.get("difficulty", "medium")).strip().lower()
+        if difficulty not in VALID_DIFFICULTIES:
+            raise ValueError(
+                f"Invalid difficulty '{difficulty}' on {qid}. Must be one of {sorted(VALID_DIFFICULTIES)}."
+            )
+
         questions.append(
             BenchmarkQuestion(
                 question_id=qid,
@@ -122,6 +134,8 @@ def load_benchmark_dataset(path: Path | str) -> BenchmarkDataset:
                 question=str(item["question"]).strip(),
                 expected_answer=str(item["expected_answer"]).strip(),
                 relevant_sources=refs,
+                difficulty=difficulty,
+                hard_negative_trap=str(item.get("hard_negative_trap", "")).strip(),
             )
         )
 

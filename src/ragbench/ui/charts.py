@@ -124,3 +124,125 @@ def history_trend_chart(history_df: pd.DataFrame) -> alt.Chart:
         )
         .properties(height=320, title="Historical Evaluation Trend")
     )
+
+
+def confidence_interval_chart(
+    results: list[ExperimentResult],
+    metric_key: str = "ndcg@5",
+) -> alt.Chart:
+    """Point + 95% bootstrap confidence interval error-bar chart across configurations."""
+    rows: list[dict] = []
+    for res in results:
+        ci = res.confidence_intervals.get(metric_key)
+        mean_val = res.retrieval_metrics.get(metric_key)
+        if mean_val is None:
+            continue
+        low = float(ci.get("ci_lower", mean_val)) if ci else float(mean_val)
+        high = float(ci.get("ci_upper", mean_val)) if ci else float(mean_val)
+        rows.append(
+            {
+                "Configuration": res.run_label or res.strategy_label,
+                "Mean": float(mean_val),
+                "CI Lower": low,
+                "CI Upper": high,
+            }
+        )
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return alt.Chart(pd.DataFrame({"x": [], "y": []})).mark_point()
+
+    base = alt.Chart(df).encode(
+        x=alt.X("Configuration:N", sort=None, title="Configuration"),
+    )
+    error_bars = base.mark_errorbar(thickness=2).encode(
+        y=alt.Y("CI Lower:Q", scale=alt.Scale(domain=[0, 1.0]), title=f"{metric_key} (95% CI)"),
+        y2="CI Upper:Q",
+        color=alt.Color("Configuration:N", legend=None),
+    )
+    points = base.mark_point(filled=True, size=90).encode(
+        y="Mean:Q",
+        color=alt.Color("Configuration:N", legend=None),
+        tooltip=[
+            "Configuration:N",
+            alt.Tooltip("Mean:Q", format=".4f"),
+            alt.Tooltip("CI Lower:Q", format=".4f"),
+            alt.Tooltip("CI Upper:Q", format=".4f"),
+        ],
+    )
+    return (error_bars + points).properties(
+        height=340,
+        title=f"{metric_key.upper()} with 95% Bootstrap Confidence Intervals",
+    )
+
+
+def accuracy_latency_scatter_chart(
+    summary_df: pd.DataFrame,
+    accuracy_col: str = "ndcg@5",
+    latency_col: str = "p50_total_ms",
+) -> alt.Chart:
+    """Scatter plot showing retrieval accuracy vs query latency trade-off."""
+    if (
+        summary_df.empty
+        or accuracy_col not in summary_df.columns
+        or latency_col not in summary_df.columns
+    ):
+        return alt.Chart(pd.DataFrame({"x": [], "y": []})).mark_point()
+
+    plot_df = summary_df.dropna(subset=[accuracy_col, latency_col]).copy()
+    if plot_df.empty:
+        return alt.Chart(pd.DataFrame({"x": [], "y": []})).mark_point()
+
+    points = (
+        alt.Chart(plot_df)
+        .mark_circle(size=160)
+        .encode(
+            x=alt.X(f"{latency_col}:Q", title=f"{latency_col} (ms)"),
+            y=alt.Y(
+                f"{accuracy_col}:Q",
+                scale=alt.Scale(zero=False),
+                title=accuracy_col.upper(),
+            ),
+            color=alt.Color("strategy_label:N", title="Configuration"),
+            tooltip=[
+                "strategy_label:N",
+                alt.Tooltip(f"{accuracy_col}:Q", format=".4f"),
+                alt.Tooltip(f"{latency_col}:Q", format=".2f"),
+            ],
+        )
+    )
+    labels = points.mark_text(align="left", dx=8, dy=-6, fontSize=11).encode(
+        text="strategy_label:N"
+    )
+    return (points + labels).properties(
+        height=340,
+        title=f"Accuracy vs Latency Trade-off ({accuracy_col.upper()} vs {latency_col})",
+    )
+
+
+def ablation_delta_chart(
+    ablation_df: pd.DataFrame,
+    metric_col: str = "delta_ndcg@5",
+) -> alt.Chart:
+    """Bar chart showing metric deltas relative to each ablation group's baseline."""
+    if ablation_df.empty or metric_col not in ablation_df.columns:
+        return alt.Chart(pd.DataFrame({"x": [], "y": []})).mark_bar()
+
+    return (
+        alt.Chart(ablation_df)
+        .mark_bar()
+        .encode(
+            y=alt.Y("variant_name:N", sort=None, title="Variant"),
+            x=alt.X(f"{metric_col}:Q", title=f"Delta ({metric_col}) vs Group Baseline"),
+            color=alt.Color("study_group:N", title="Study Group"),
+            tooltip=[
+                "study_group:N",
+                "variant_name:N",
+                alt.Tooltip("ndcg@5:Q", format=".4f"),
+                alt.Tooltip("recall@5:Q", format=".4f"),
+                alt.Tooltip("mrr:Q", format=".4f"),
+                alt.Tooltip(f"{metric_col}:Q", format="+.4f"),
+                alt.Tooltip("p50_total_ms:Q", format=".2f"),
+            ],
+        )
+        .properties(height=max(280, 28 * len(ablation_df)), title=f"Ablation Impact ({metric_col})")
+    )

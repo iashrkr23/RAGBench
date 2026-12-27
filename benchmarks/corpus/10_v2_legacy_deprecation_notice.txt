@@ -1,0 +1,16 @@
+HELIOSDB LEGACY v2.x DEPRECATION AND COMPATIBILITY NOTICE
+Notice ID: DEP-2025-02
+Published: June 15, 2025
+
+1. END OF SUPPORT TIMELINE
+HeliosDB Python SDK v2.x (latest patch v2.8.4) enters maintenance-only security mode on July 1, 2025 and reaches full End of Support (EOS) on December 31, 2025. Legacy HTTP/1.1 REST endpoints under `/v2/` will be permanently decommissioned on March 31, 2026.
+
+2. DEPRECATED SETTINGS VS v3.0 REPLACEMENTS (DO NOT CONFUSE)
+- Legacy Environment Variable: `HELIOS_OLD_HOST` (auto-discovered cluster URL in v2.x) -> Removed in v3.0; pass explicit `region` to `HeliosClient(region="us-east-1")`.
+- Legacy Query Call: `client.search_vectors(top_k=10)` (v2.x defaulted to top_k=10 and 30s timeout) -> Replaced by `client.query(top_k=5)` in v3.0 (10s default timeout, 4 exponential retries).
+- Legacy Batch Endpoint: `/v2/vectors/bulk` allowed up to 2,000 vectors per request on legacy clusters -> Replaced by `/v3/vectors/upsert`, capped at 1,000 vectors per server request (and 500 documents per SDK v3.0 `upsert_batch()` call).
+- Legacy Auth Header: `X-Helios-Api-Key` static keys are deprecated -> Replace with short-lived Bearer JWTs issued via `/v3/auth/refresh` (24-hour expiry for service accounts, 7-day max for scoped mTLS workload identities).
+
+3. LEGACY ERROR CODE MAPPING
+- Old `ERR-400-SHAPE` (v2.x REST) is renamed to `ERR-409-DIM` in v3.x when vector dimensions mismatch.
+- Old `ERR-429-RATE` (v2.x) is renamed to `ERR-429-BURST` in v3.x.

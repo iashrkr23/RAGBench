@@ -1,0 +1,20 @@
+MERIDIAN CLOUD ENTERPRISE BILLING, QUOTAS, AND REGIONAL LIMITS
+Document ID: MCP-BILL-2025-09
+Effective Date: September 1, 2025
+
+1. BILLING CYCLES, DISCOUNTS, AND OVERAGES
+All Meridian Cloud invoices are calculated hourly and billed monthly in USD on the 1st of each calendar month.
+- Annual Prepay Commitments: 1-year commitment grants an 18% discount on vector storage and query units; 3-year commitment grants a 31% discount.
+- Burst Overage Billing: Traffic exceeding the sustained tier QPM but within the 60-second burst ceiling incurs zero penalty. Sustained overages above 25,000 QPM on Enterprise Tier for more than 120 consecutive seconds are billed at $0.85 per 1 million excess queries unless hard-capped via `strict_quota=true`.
+- Data Egress Fees: Same-region VPC peering egress is free ($0.00/GB). Cross-region replication egress costs $0.020 per GB; public internet egress costs $0.090 per GB after the first 100 GB monthly free allowance.
+
+2. REGIONAL BURST AND PAYLOAD EXCEPTIONS (HARD-NEGATIVE LIMITS)
+While global Enterprise Tier supports 25,000 QPM sustained and 40,000 QPM burst (64 MB max payload), two newly provisioned regions enforce temporary launch caps until Q1 2026:
+- `ap-northeast-1` (Tokyo): 15,000 QPM sustained, 22,000 QPM burst, 32 MB max payload.
+- `ca-central-1` (Montreal): 12,000 QPM sustained, 18,000 QPM burst, 32 MB max payload.
+- Developer and Growth Tier clusters are unaffected by regional launch caps and retain their standard 2 MB and 16 MB payload limits.
+
+3. TENANT AND COLLECTION QUOTAS
+- Maximum collections per cluster: 25 on Developer, 250 on Growth, and 2,500 on Enterprise Dedicated.
+- Maximum metadata filter attributes per document: 64 keys, with string values capped at 512 bytes each.
+- Idle Developer Tier clusters with zero queries for 30 consecutive days are automatically paused and archived after a 7-day email notice.

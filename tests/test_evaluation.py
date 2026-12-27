@@ -23,7 +23,9 @@ from ragbench.ingestion import DocumentLoader
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CORPUS_DIR = PROJECT_ROOT / "benchmarks" / "corpus"
-DATASET_PATH = PROJECT_ROOT / "benchmarks" / "datasets" / "ragbench_benchmark_v1.json"
+DATASET_V1_PATH = PROJECT_ROOT / "benchmarks" / "datasets" / "ragbench_benchmark_v1.json"
+DATASET_V2_PATH = PROJECT_ROOT / "benchmarks" / "datasets" / "ragbench_benchmark_v2.json"
+DATASET_PATH = DATASET_V1_PATH
 
 
 class _HashTestEmbedder:
@@ -77,45 +79,59 @@ class _LexicalOverlapReranker:
 
 
 def test_benchmark_dataset_structure_and_corpus_ground_truth_integrity() -> None:
-    """Verify >=50 questions across all 5 categories and confirm every evidence span exists."""
-    dataset = load_benchmark_dataset(DATASET_PATH)
-    assert len(dataset.questions) >= 50
-    counts = dataset.category_counts()
-    for cat in (
-        "direct_factual",
-        "semantic_paraphrase",
-        "multi_document",
-        "numerical_date",
-        "unanswerable",
-    ):
-        assert counts.get(cat, 0) >= 5, f"Insufficient questions in category '{cat}'"
-
+    """Verify v1 (55Q) and v2 (>=150Q) datasets and confirm every evidence span exists."""
     docs = DocumentLoader().load_directory(CORPUS_DIR)
-    assert len(docs) == 6
+    assert len(docs) == 12
     page_lookup = {
         (doc.filename, page.page_number): page.text
         for doc in docs
         for page in doc.pages
     }
 
-    for q in dataset.answerable_questions:
-        for ref in q.relevant_sources:
-            key = (ref.filename, ref.page_number or 1)
-            assert key in page_lookup, f"{q.question_id}: missing {key} in corpus"
-            dummy_chunk = Chunk(
-                chunk_id="check",
-                doc_id="check",
-                filename=ref.filename,
-                page_number=ref.page_number or 1,
-                chunk_index=0,
-                text=page_lookup[key],
-                char_start=0,
-                char_end=len(page_lookup[key]),
-                strategy="fixed",
-            )
-            assert chunk_matches_evidence(
-                dummy_chunk, ref
-            ), f"{q.question_id}: evidence '{ref.evidence}' not found in {key}"
+    for ds_path, min_q, expected_cats in (
+        (
+            DATASET_V1_PATH,
+            50,
+            ("direct_factual", "semantic_paraphrase", "multi_document", "numerical_date", "unanswerable"),
+        ),
+        (
+            DATASET_V2_PATH,
+            150,
+            (
+                "direct_factual",
+                "semantic_paraphrase",
+                "multi_document",
+                "numerical_date",
+                "partially_answerable",
+                "ambiguous",
+                "unanswerable",
+            ),
+        ),
+    ):
+        dataset = load_benchmark_dataset(ds_path)
+        assert len(dataset.questions) >= min_q
+        counts = dataset.category_counts()
+        for cat in expected_cats:
+            assert counts.get(cat, 0) >= 5, f"{ds_path.name}: insufficient '{cat}'"
+
+        for q in dataset.answerable_questions:
+            for ref in q.relevant_sources:
+                key = (ref.filename, ref.page_number or 1)
+                assert key in page_lookup, f"{q.question_id}: missing {key} in corpus"
+                dummy_chunk = Chunk(
+                    chunk_id="check",
+                    doc_id="check",
+                    filename=ref.filename,
+                    page_number=ref.page_number or 1,
+                    chunk_index=0,
+                    text=page_lookup[key],
+                    char_start=0,
+                    char_end=len(page_lookup[key]),
+                    strategy="fixed",
+                )
+                assert chunk_matches_evidence(
+                    dummy_chunk, ref
+                ), f"{ds_path.name} {q.question_id}: evidence '{ref.evidence}' not found in {key}"
 
 
 def test_retrieval_metrics_precision_recall_mrr_ndcg() -> None:

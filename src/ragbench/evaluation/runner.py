@@ -10,13 +10,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from ragbench.core.config import AppConfig, EvaluationThresholds
 from ragbench.core.logging_config import get_logger
 from ragbench.core.models import Document
-from ragbench.evaluation.dataset import BenchmarkDataset, BenchmarkQuestion
+from ragbench.evaluation.dataset import BenchmarkDataset
 from ragbench.evaluation.generation_metrics import (
     GenerationEvalResult,
     compute_abstention_rate,
@@ -25,6 +24,11 @@ from ragbench.evaluation.generation_metrics import (
 from ragbench.evaluation.retrieval_metrics import (
     aggregate_retrieval_metrics,
     evaluate_retrieval_for_query,
+)
+from ragbench.evaluation.statistics import (
+    compute_latency_percentiles,
+    compute_metric_confidence_intervals,
+    summarize_repeated_runs,
 )
 from ragbench.pipeline import (
     STRATEGY_LABELS,
@@ -42,6 +46,14 @@ ALL_STRATEGIES: tuple[StrategyName, ...] = (
     "hybrid_rerank",
 )
 
+EXTENDED_STRATEGIES: tuple[StrategyName, ...] = (
+    "baseline",
+    "semantic",
+    "hybrid",
+    "hybrid_rerank",
+    "adaptive_router",
+)
+
 
 def compute_corpus_hash(documents: list[Document]) -> str:
     """Compute a deterministic fingerprint over all ingested documents."""
@@ -54,7 +66,7 @@ def compute_corpus_hash(documents: list[Document]) -> str:
 
 @dataclass
 class OperationalMetrics:
-    """Latency, token usage, indexing, and cost metrics for an experiment run."""
+    """Latency percentiles (p50/p95/p99), token usage, indexing, and cost metrics."""
 
     indexing_latency_ms: float
     chunk_count: int
@@ -67,6 +79,17 @@ class OperationalMetrics:
     total_completion_tokens: int
     total_tokens: int
     total_estimated_cost_usd: float
+    p50_retrieval_latency_ms: float = 0.0
+    p99_retrieval_latency_ms: float = 0.0
+    p50_rerank_latency_ms: float = 0.0
+    p95_rerank_latency_ms: float = 0.0
+    p99_rerank_latency_ms: float = 0.0
+    p50_total_latency_ms: float = 0.0
+    p95_total_latency_ms: float = 0.0
+    p99_total_latency_ms: float = 0.0
+    device: str = "cpu"
+    embed_cache_hit_rate: float = 0.0
+    rerank_cache_hit_rate: float = 0.0
 
 
 @dataclass
@@ -87,6 +110,10 @@ class QuestionEvalRecord:
     total_latency_ms: float
     total_tokens: int
     estimated_cost_usd: float
+    difficulty: str = "medium"
+    hard_negative_trap: str = ""
+    expected_sources: list[dict[str, Any]] = field(default_factory=list)
+    routing_decision: dict[str, Any] | None = None
 
 
 @dataclass
@@ -111,6 +138,11 @@ class ExperimentResult:
     generation_metrics: dict[str, Any]
     operational_metrics: dict[str, Any]
     per_question_results: list[dict[str, Any]] = field(default_factory=list)
+    confidence_intervals: dict[str, dict[str, Any]] = field(default_factory=dict)
+    category_confidence_intervals: dict[str, dict[str, dict[str, Any]]] = field(
+        default_factory=dict
+    )
+    run_label: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize ExperimentResult to a JSON-compatible dictionary."""
@@ -118,8 +150,10 @@ class ExperimentResult:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ExperimentResult:
-        """Reconstruct ExperimentResult from a parsed JSON dictionary."""
-        return cls(**data)
+        """Reconstruct ExperimentResult from a parsed JSON dictionary safely."""
+        known_fields = set(cls.__dataclass_fields__.keys())
+        filtered = {k: v for k, v in data.items() if k in known_fields}
+        return cls(**filtered)
 
     def save_json(self, output_dir: Path | str) -> Path:
         """Persist experiment result as JSON inside output_dir."""
@@ -134,11 +168,13 @@ class ExperimentResult:
         """Convert per-question records into a flat Pandas DataFrame for UI/CSV export."""
         rows: list[dict[str, Any]] = []
         for rec in self.per_question_results:
+            routing = rec.get("routing_decision") or {}
             row: dict[str, Any] = {
                 "run_id": self.run_id,
                 "config_name": self.config_name,
                 "question_id": rec["question_id"],
                 "category": rec["category"],
+                "difficulty": rec.get("difficulty", "medium"),
                 "is_answerable": rec["is_answerable"],
                 "question": rec["question"],
                 "expected_answer": rec["expected_answer"],
@@ -148,6 +184,7 @@ class ExperimentResult:
                 "total_latency_ms": rec["total_latency_ms"],
                 "total_tokens": rec["total_tokens"],
                 "estimated_cost_usd": rec["estimated_cost_usd"],
+                "routed_strategy": routing.get("selected_strategy", ""),
                 "top_source": (
                     f"{rec['retrieved_sources'][0]['filename']} p.{rec['retrieved_sources'][0]['page_number']}"
                     if rec["retrieved_sources"]
@@ -266,12 +303,14 @@ def summary_dataframe(results: list[ExperimentResult]) -> pd.DataFrame:
         rm = r.retrieval_metrics
         gm = r.generation_metrics
         om = r.operational_metrics
+        ci = r.confidence_intervals
         rows.append(
             {
                 "run_id": r.run_id,
                 "timestamp_utc": r.timestamp_utc,
                 "config_name": r.config_name,
-                "strategy_label": r.strategy_label,
+                "strategy_label": r.run_label or r.strategy_label,
+                "dataset_name": r.dataset_name,
                 "dataset_version": r.dataset_version,
                 "precision@1": rm.get("precision@1"),
                 "precision@3": rm.get("precision@3"),
@@ -279,26 +318,42 @@ def summary_dataframe(results: list[ExperimentResult]) -> pd.DataFrame:
                 "recall@1": rm.get("recall@1"),
                 "recall@3": rm.get("recall@3"),
                 "recall@5": rm.get("recall@5"),
+                "recall@5_ci_low": (ci.get("recall@5") or {}).get("ci_lower"),
+                "recall@5_ci_high": (ci.get("recall@5") or {}).get("ci_upper"),
                 "mrr": rm.get("mrr"),
+                "mrr_ci_low": (ci.get("mrr") or {}).get("ci_lower"),
+                "mrr_ci_high": (ci.get("mrr") or {}).get("ci_upper"),
                 "ndcg@5": rm.get("ndcg@5"),
+                "ndcg@5_ci_low": (ci.get("ndcg@5") or {}).get("ci_lower"),
+                "ndcg@5_ci_high": (ci.get("ndcg@5") or {}).get("ci_upper"),
                 "faithfulness": gm.get("faithfulness"),
                 "answer_relevancy": gm.get("answer_relevancy"),
                 "context_precision": gm.get("context_precision"),
                 "context_recall": gm.get("context_recall"),
                 "abstention_rate": gm.get("unanswerable_abstention_rate"),
                 "mean_retrieval_ms": om.get("mean_retrieval_latency_ms"),
+                "p50_retrieval_ms": om.get("p50_retrieval_latency_ms"),
+                "p95_retrieval_ms": om.get("p95_retrieval_latency_ms"),
+                "p99_retrieval_ms": om.get("p99_retrieval_latency_ms"),
                 "mean_rerank_ms": om.get("mean_rerank_latency_ms"),
+                "p50_rerank_ms": om.get("p50_rerank_latency_ms"),
+                "p95_rerank_ms": om.get("p95_rerank_latency_ms"),
+                "p99_rerank_ms": om.get("p99_rerank_latency_ms"),
                 "mean_total_ms": om.get("mean_total_latency_ms"),
+                "p50_total_ms": om.get("p50_total_latency_ms"),
+                "p95_total_ms": om.get("p95_total_latency_ms"),
+                "p99_total_ms": om.get("p99_total_latency_ms"),
                 "total_tokens": om.get("total_tokens"),
                 "cost_usd": om.get("total_estimated_cost_usd"),
                 "chunk_count": om.get("chunk_count"),
+                "device": om.get("device", "cpu"),
             }
         )
     return pd.DataFrame(rows)
 
 
 class ExperimentRunner:
-    """Runs controlled, reproducible RAG experiments across configurations A-D."""
+    """Runs controlled, reproducible RAG experiments across configurations and advanced modes."""
 
     def __init__(
         self,
@@ -312,6 +367,22 @@ class ExperimentRunner:
         self.reranker = reranker
         self.in_memory_store = in_memory_store
 
+    def _warmup_models(self, strategies: tuple[StrategyName, ...]) -> None:
+        if self.embedder is None:
+            from ragbench.embeddings import SentenceTransformerEmbedder
+
+            self.embedder = SentenceTransformerEmbedder.from_config(
+                self.app_config.embedding
+            )
+            self.embedder.warmup()
+
+        needs_rerank = any(s in {"hybrid_rerank", "adaptive_router"} for s in strategies)
+        if needs_rerank and self.reranker is None:
+            from ragbench.reranking import CrossEncoderReranker
+
+            self.reranker = CrossEncoderReranker.from_config(self.app_config.reranking)
+            self.reranker.warmup()
+
     def run_single(
         self,
         strategy: StrategyName,
@@ -322,10 +393,18 @@ class ExperimentRunner:
         run_ragas: bool = False,
         experiment_group_id: str | None = None,
         results_dir: Path | str | None = None,
+        run_label: str = "",
+        reset_caches: bool = True,
     ) -> ExperimentResult:
         """Execute a single RAG configuration on the corpus and benchmark dataset."""
         overrides = settings_overrides or {}
         settings = PipelineSettings.from_app_config(strategy, self.app_config, **overrides)
+
+        if reset_caches:
+            if self.embedder is not None and hasattr(self.embedder, "reset_cache"):
+                self.embedder.reset_cache()
+            if self.reranker is not None and hasattr(self.reranker, "reset_cache"):
+                self.reranker.reset_cache()
 
         pipeline = RAGPipeline(
             settings=settings,
@@ -409,7 +488,7 @@ class ExperimentRunner:
                             "page_number": rc.chunk.page_number,
                             "score": round(rc.score, 6),
                             "retriever": rc.retriever,
-                            "excerpt": rc.chunk.text[:240],
+                            "excerpt": rc.chunk.text[:320],
                         }
                         for rc in response.retrieved_chunks
                     ],
@@ -420,12 +499,21 @@ class ExperimentRunner:
                     total_latency_ms=response.total_latency_ms,
                     total_tokens=response.total_tokens,
                     estimated_cost_usd=response.estimated_cost_usd,
+                    difficulty=question.difficulty,
+                    hard_negative_trap=question.hard_negative_trap,
+                    expected_sources=[asdict(ref) for ref in question.relevant_sources],
+                    routing_decision=response.metadata.get("routing_decision"),
                 )
             )
 
         agg_retrieval = aggregate_retrieval_metrics(answerable_metrics)
+        ci_overall = compute_metric_confidence_intervals(answerable_metrics)
         category_agg = {
             cat: aggregate_retrieval_metrics(items)
+            for cat, items in sorted(category_buckets.items())
+        }
+        category_ci = {
+            cat: compute_metric_confidence_intervals(items)
             for cat, items in sorted(category_buckets.items())
         }
 
@@ -451,20 +539,42 @@ class ExperimentRunner:
                 notes="Deterministic retrieval-only benchmark run.",
             )
 
+        ret_stats = compute_latency_percentiles(ret_latencies)
+        rerank_stats = compute_latency_percentiles(rerank_latencies)
+        gen_stats = compute_latency_percentiles(gen_latencies)
+        total_stats = compute_latency_percentiles(total_latencies)
+
+        emb_hit_rate = 0.0
+        if hasattr(pipeline.embedder, "cache_stats"):
+            emb_hit_rate = float(pipeline.embedder.cache_stats().get("hit_rate", 0.0))
+        rerank_hit_rate = 0.0
+        if pipeline.reranker is not None and hasattr(pipeline.reranker, "cache_stats"):
+            rerank_hit_rate = float(pipeline.reranker.cache_stats().get("hit_rate", 0.0))
+
+        device_name = str(getattr(pipeline.embedder, "device", "cpu"))
         op_metrics = OperationalMetrics(
             indexing_latency_ms=index_stats.indexing_latency_ms,
             chunk_count=index_stats.chunk_count,
-            mean_retrieval_latency_ms=float(np.mean(ret_latencies)) if ret_latencies else 0.0,
-            p95_retrieval_latency_ms=(
-                float(np.percentile(ret_latencies, 95)) if ret_latencies else 0.0
-            ),
-            mean_rerank_latency_ms=float(np.mean(rerank_latencies)) if rerank_latencies else 0.0,
-            mean_generation_latency_ms=float(np.mean(gen_latencies)) if gen_latencies else 0.0,
-            mean_total_latency_ms=float(np.mean(total_latencies)) if total_latencies else 0.0,
+            mean_retrieval_latency_ms=ret_stats.mean_ms,
+            p50_retrieval_latency_ms=ret_stats.p50_ms,
+            p95_retrieval_latency_ms=ret_stats.p95_ms,
+            p99_retrieval_latency_ms=ret_stats.p99_ms,
+            mean_rerank_latency_ms=rerank_stats.mean_ms,
+            p50_rerank_latency_ms=rerank_stats.p50_ms,
+            p95_rerank_latency_ms=rerank_stats.p95_ms,
+            p99_rerank_latency_ms=rerank_stats.p99_ms,
+            mean_generation_latency_ms=gen_stats.mean_ms,
+            mean_total_latency_ms=total_stats.mean_ms,
+            p50_total_latency_ms=total_stats.p50_ms,
+            p95_total_latency_ms=total_stats.p95_ms,
+            p99_total_latency_ms=total_stats.p99_ms,
             total_prompt_tokens=prompt_tokens,
             total_completion_tokens=completion_tokens,
             total_tokens=total_tokens,
             total_estimated_cost_usd=total_cost,
+            device=device_name,
+            embed_cache_hit_rate=emb_hit_rate,
+            rerank_cache_hit_rate=rerank_hit_rate,
         )
 
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -477,14 +587,14 @@ class ExperimentRunner:
             experiment_group_id=group_id,
             timestamp_utc=timestamp,
             config_name=strategy,
-            strategy_label=STRATEGY_LABELS[strategy],
+            strategy_label=run_label or STRATEGY_LABELS[strategy],
             dataset_name=dataset.dataset_name,
             dataset_version=dataset.dataset_version,
             corpus_hash=compute_corpus_hash(documents),
             embedding_model=self.app_config.embedding.model_name,
             reranker_model=(
                 self.app_config.reranking.model_name
-                if strategy == "hybrid_rerank"
+                if strategy in {"hybrid_rerank", "adaptive_router"}
                 else "none"
             ),
             llm_model=(
@@ -499,12 +609,75 @@ class ExperimentRunner:
             generation_metrics=gen_eval.to_dict(),
             operational_metrics=asdict(op_metrics),
             per_question_results=[asdict(rec) for rec in per_question],
+            confidence_intervals=ci_overall,
+            category_confidence_intervals=category_ci,
+            run_label=run_label,
         )
 
         if results_dir is not None:
             result.save_json(results_dir)
 
         return result
+
+    def run_repeated(
+        self,
+        strategy: StrategyName,
+        documents: list[Document],
+        dataset: BenchmarkDataset,
+        repetitions: int = 3,
+        settings_overrides: dict[str, Any] | None = None,
+        run_generation: bool = False,
+        run_ragas: bool = False,
+        results_dir: Path | str | None = None,
+        run_label: str = "",
+        reset_caches_between_runs: bool = True,
+    ) -> dict[str, Any]:
+        """Run a configuration multiple times and compute across-run mean, std, and 95% CI."""
+        if repetitions <= 0:
+            raise ValueError("repetitions must be positive.")
+        self._warmup_models((strategy,))
+        group_id = (
+            datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            + "_"
+            + uuid.uuid4().hex[:6]
+        )
+        runs: list[ExperimentResult] = []
+        for idx in range(repetitions):
+            label = f"{run_label or STRATEGY_LABELS[strategy]} (rep {idx + 1}/{repetitions})"
+            runs.append(
+                self.run_single(
+                    strategy=strategy,
+                    documents=documents,
+                    dataset=dataset,
+                    settings_overrides=settings_overrides,
+                    run_generation=run_generation,
+                    run_ragas=run_ragas,
+                    experiment_group_id=group_id,
+                    results_dir=results_dir,
+                    run_label=label,
+                    reset_caches=reset_caches_between_runs,
+                )
+            )
+
+        retrieval_summary = summarize_repeated_runs([r.retrieval_metrics for r in runs])
+        latency_summary = summarize_repeated_runs(
+            [
+                {
+                    "mean_retrieval_ms": float(r.operational_metrics.get("mean_retrieval_latency_ms", 0.0)),
+                    "p50_total_ms": float(r.operational_metrics.get("p50_total_latency_ms", 0.0)),
+                    "p95_total_ms": float(r.operational_metrics.get("p95_total_latency_ms", 0.0)),
+                    "p99_total_ms": float(r.operational_metrics.get("p99_total_latency_ms", 0.0)),
+                }
+                for r in runs
+            ]
+        )
+        return {
+            "strategy": strategy,
+            "repetitions": repetitions,
+            "runs": runs,
+            "retrieval_summary": retrieval_summary,
+            "latency_summary": latency_summary,
+        }
 
     def run_all(
         self,
@@ -517,21 +690,7 @@ class ExperimentRunner:
         results_dir: Path | str | None = None,
     ) -> list[ExperimentResult]:
         """Run all requested strategies under identical corpus and question conditions."""
-        if self.embedder is None:
-            from ragbench.embeddings import SentenceTransformerEmbedder
-
-            self.embedder = SentenceTransformerEmbedder.from_config(
-                self.app_config.embedding
-            )
-            self.embedder.warmup()
-
-        if "hybrid_rerank" in strategies and self.reranker is None:
-            from ragbench.reranking import CrossEncoderReranker
-
-            self.reranker = CrossEncoderReranker.from_config(
-                self.app_config.reranking
-            )
-            self.reranker.warmup()
+        self._warmup_models(strategies)
 
         group_id = (
             datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")

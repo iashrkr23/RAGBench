@@ -1,4 +1,4 @@
-"""Smoke tests for CLI runner and Streamlit dashboard chart/module integration."""
+"""Smoke tests for CLI runner, ablation CLI, and Streamlit dashboard charts/helpers."""
 
 from __future__ import annotations
 
@@ -8,8 +8,15 @@ import numpy as np
 import pytest
 
 from ragbench import cli
+from ragbench.core.config import AppConfig
 from ragbench.core.models import RetrievedChunk
-from ragbench.evaluation import ExperimentRunner, load_benchmark_dataset, summary_dataframe
+from ragbench.evaluation import (
+    AblationRunner,
+    AblationVariant,
+    ExperimentRunner,
+    load_benchmark_dataset,
+    summary_dataframe,
+)
 from ragbench.ingestion import DocumentLoader
 from ragbench.ui import app as ui_app
 from ragbench.ui import charts as ui_charts
@@ -39,13 +46,12 @@ class _SmokeReranker:
         return candidates[:top_k]
 
 
-def test_ui_charts_generate_valid_altair_specs(tmp_path: Path) -> None:
-    from ragbench.core.config import AppConfig
-
+def test_ui_charts_and_evidence_highlighter(tmp_path: Path) -> None:
     docs = DocumentLoader().load_directory(CORPUS_DIR)
     dataset = load_benchmark_dataset(DATASET_PATH)
+    cfg = AppConfig()
     runner = ExperimentRunner(
-        app_config=AppConfig(),
+        app_config=cfg,
         embedder=_SmokeEmbedder(),
         reranker=_SmokeReranker(),
         in_memory_store=True,
@@ -61,10 +67,27 @@ def test_ui_charts_generate_valid_altair_specs(tmp_path: Path) -> None:
     assert ui_charts.latency_breakdown_chart(df).to_dict()["mark"]
     assert ui_charts.category_performance_chart(results).to_dict()["mark"]
     assert ui_charts.history_trend_chart(df).to_dict()["mark"]
+    assert ui_charts.confidence_interval_chart(results).to_dict()
+    assert ui_charts.accuracy_latency_scatter_chart(df).to_dict()
+
+    ab_runner = AblationRunner(cfg, embedder=_SmokeEmbedder(), reranker=_SmokeReranker(), in_memory_store=True)
+    ab_report = ab_runner.run(
+        docs,
+        dataset,
+        variants=[
+            AblationVariant("g", "v1", "baseline", {}),
+            AblationVariant("g", "v2", "hybrid", {}),
+        ],
+    )
+    assert ui_charts.ablation_delta_chart(ab_report.to_dataframe()).to_dict()["mark"]
+
+    highlighted = ui_app.highlight_evidence_html("<script>alert(1)</script> ERR-409-DIM occurred.", ["ERR-409-DIM"])
+    assert "&lt;script&gt;" in highlighted
+    assert "<mark" in highlighted and "ERR-409-DIM</mark>" in highlighted
     assert callable(ui_app.main)
 
 
-def test_cli_main_generates_reports(
+def test_cli_main_and_ablation_generate_reports(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     class _PatchedRunner(ExperimentRunner):
@@ -76,7 +99,18 @@ def test_cli_main_generates_reports(
                 in_memory_store=True,
             )
 
+    class _PatchedAblationRunner(AblationRunner):
+        def __init__(self, app_config, **kwargs):
+            super().__init__(
+                app_config=app_config,
+                embedder=_SmokeEmbedder(),
+                reranker=_SmokeReranker(),
+                in_memory_store=True,
+            )
+
     monkeypatch.setattr(cli, "ExperimentRunner", _PatchedRunner)
+    monkeypatch.setattr(cli, "AblationRunner", _PatchedAblationRunner)
+
     exit_code = cli.main(
         [
             "--corpus",
@@ -96,3 +130,19 @@ def test_cli_main_generates_reports(
     assert (tmp_path / "latest_comparison.csv").exists()
     assert (tmp_path / "latest_report.md").exists()
     assert (tmp_path / "latest_gate_report.json").exists()
+
+    ab_exit = cli.main(
+        [
+            "--corpus",
+            str(CORPUS_DIR),
+            "--dataset",
+            str(DATASET_PATH),
+            "--ablation",
+            "--ablation-groups",
+            "retrieval_method",
+            "--output-dir",
+            str(tmp_path),
+        ]
+    )
+    assert ab_exit == 0
+    assert list(tmp_path.glob("ablation_*.csv"))

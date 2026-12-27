@@ -1,0 +1,84 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Title (Meridian Cloud Quarterly Compliance & Penetration Audit 2025) /Author (Verisec Assurance LLP) >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 921 >>
+stream
+BT
+/F1 11 Tf
+54 740 Td
+14 TL
+(MERIDIAN CLOUD QUARTERLY COMPLIANCE & PENETRATION AUDIT 2025) Tj T*
+(Page 1 - Security Testing & Key Rotation Verification) Tj T*
+() Tj T*
+(Audit Period: January 1, 2025 - December 10, 2025 | Auditor: Verisec Assurance LLP) Tj T*
+() Tj T*
+(External penetration testing conducted on July 21-25, 2025 identified 0 critical) Tj T*
+(and 0 high-severity vulnerabilities, plus 2 low-severity informational findings) Tj T*
+(resolved within 48 hours.) Tj T*
+() Tj T*
+(Automated KMS Key Rotation Verification:) Tj T*
+(- Q1-Q4 2025 KMS rotation compliance rate: 100% \(all 14 regions rotated within) Tj T*
+(90-day policy\).) Tj T*
+(- TLS Gateway Audit: 0 production gateways accepted TLS 1.1 or TLS 1.2) Tj T*
+(connections.) Tj T*
+(- RBAC Policy Check: 1,420 service account tokens inspected; max TTL verified at) Tj T*
+(24 hours for standard tokens and 7 days for mTLS workload identities.) Tj T*
+ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 727 >>
+stream
+BT
+/F1 11 Tf
+54 740 Td
+14 TL
+(Page 2 - GDPR Article 17 & Sub-Processor Attestation) Tj T*
+() Tj T*
+(During FY2025, Meridian Cloud processed 318 formal GDPR Article 17 erasure) Tj T*
+(requests. Median end-to-end completion time was 19.4 hours and maximum completion) Tj T*
+(time was 54.2 hours, well inside the 72-hour SLA commitment.) Tj T*
+() Tj T*
+(Approved Infrastructure Sub-Processors:) Tj T*
+(- Amazon Web Services \(AWS\): IaaS compute and S3 cold snapshot storage \(US & EEA) Tj T*
+(regions\).) Tj T*
+(- Cloudflare Inc.: Edge WAF and DDoS mitigation \(metadata headers only; no vector) Tj T*
+(payloads\).) Tj T*
+(- Datadog Inc.: Operational telemetry aggregation \(PII-scrubbed metric streams) Tj T*
+(only\).) Tj T*
+ET
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000191 00000 n 
+0000000314 00000 n 
+0000000440 00000 n 
+0000001411 00000 n 
+0000001537 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R /Info 4 0 R >>
+startxref
+2314
+%%EOF
