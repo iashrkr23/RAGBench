@@ -14,6 +14,7 @@ from ragbench.evaluation import (
     AblationRunner,
     AblationVariant,
     ExperimentRunner,
+    GenerationBenchmarkReport,
     load_benchmark_dataset,
     summary_dataframe,
 )
@@ -80,6 +81,38 @@ def test_ui_charts_and_evidence_highlighter(tmp_path: Path) -> None:
         ],
     )
     assert ui_charts.ablation_delta_chart(ab_report.to_dataframe()).to_dict()["mark"]
+
+    gen_rep = GenerationBenchmarkReport(
+        run_id="gen_eval_test",
+        timestamp_utc="20261228T000000Z",
+        config_name="hybrid_rerank",
+        strategy_label="D. Hybrid + Cross-Encoder Rerank",
+        dataset_name="test",
+        dataset_version="2.0.0",
+        subset_size=10,
+        corpus_hash="abc",
+        llm_model="gemini-2.5-flash",
+        generation_mode="gemini",
+        confidence_gating_enabled=True,
+        pipeline_settings={},
+        retrieval_metrics={"recall@5": 0.9},
+        generation_metrics={
+            "faithfulness": 0.9,
+            "answer_relevancy": 0.85,
+            "context_precision": 0.8,
+            "context_recall": 0.9,
+            "answer_correctness": 0.87,
+        },
+        abstention_metrics={
+            "abstention_precision": 0.8,
+            "abstention_recall": 0.9,
+            "false_answer_rate": 0.1,
+            "hallucination_rate": 0.05,
+        },
+        operational_metrics={},
+    )
+    assert ui_charts.generation_metrics_chart([gen_rep]).to_dict()["mark"]
+    assert ui_charts.abstention_hallucination_chart([gen_rep]).to_dict()["mark"]
 
     highlighted = ui_app.highlight_evidence_html("<script>alert(1)</script> ERR-409-DIM occurred.", ["ERR-409-DIM"])
     assert "&lt;script&gt;" in highlighted

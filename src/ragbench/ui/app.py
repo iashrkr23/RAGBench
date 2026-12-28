@@ -20,10 +20,14 @@ from ragbench.evaluation import (
     AblationRunner,
     ExperimentResult,
     ExperimentRunner,
+    GenerationEvaluationRunner,
+    beir_summary_dataframe,
     check_quality_gates,
     compute_corpus_hash,
     load_benchmark_dataset,
     load_experiment_history,
+    load_external_beir_results,
+    load_generation_reports,
     summary_dataframe,
 )
 from ragbench.ingestion import DocumentLoader, DocumentValidationError
@@ -31,9 +35,11 @@ from ragbench.pipeline import STRATEGY_LABELS, PipelineSettings, RAGPipeline, St
 from ragbench.reranking import CrossEncoderReranker
 from ragbench.ui.charts import (
     ablation_delta_chart,
+    abstention_hallucination_chart,
     accuracy_latency_scatter_chart,
     category_performance_chart,
     confidence_interval_chart,
+    generation_metrics_chart,
     history_trend_chart,
     latency_breakdown_chart,
     retrieval_comparison_chart,
@@ -43,6 +49,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CORPUS_DIR = PROJECT_ROOT / "benchmarks" / "corpus"
 DATASETS_DIR = PROJECT_ROOT / "benchmarks" / "datasets"
 DEFAULT_RESULTS_DIR = PROJECT_ROOT / "benchmarks" / "results"
+EXTERNAL_RESULTS_DIR = DEFAULT_RESULTS_DIR / "external"
 
 
 def highlight_evidence_html(text: str, terms: list[str]) -> str:
@@ -198,6 +205,18 @@ def _render_sidebar(base_config: AppConfig) -> tuple[AppConfig, dict]:
     use_contextual = st.sidebar.checkbox("Enable Contextual Chunks", value=False)
     rerank_batch_size = st.sidebar.selectbox("Reranker Batch Size", [8, 16, 32, 64], index=2)
     enable_cache = st.sidebar.checkbox("Enable Query/Rerank LRU Cache", value=True)
+    enable_gating = st.sidebar.checkbox(
+        "Enable Confidence Abstention Gate",
+        value=bool(base_config.abstention.enable_confidence_gating),
+    )
+    min_overlap = st.sidebar.slider(
+        "Min Query Term Overlap (Gate)",
+        0.0,
+        0.8,
+        float(base_config.abstention.min_query_term_overlap),
+        0.05,
+        disabled=not enable_gating,
+    )
 
     overrides = {
         "chunk_size": chunk_size,
@@ -213,6 +232,8 @@ def _render_sidebar(base_config: AppConfig) -> tuple[AppConfig, dict]:
         "use_multi_query": use_multi_query,
         "use_contextual_chunks": use_contextual,
         "enable_query_cache": enable_cache,
+        "enable_confidence_gating": enable_gating,
+        "min_query_term_overlap": min_overlap,
     }
     return effective_config, overrides
 
@@ -718,6 +739,236 @@ def _render_evaluation_dashboard(config: AppConfig) -> None:
         mime="text/csv",
     )
 
+    st.divider()
+    st.subheader("External Benchmark Results (BEIR — Isolated from Custom Corpus)")
+    beir_results = load_external_beir_results(EXTERNAL_RESULTS_DIR)
+    if not beir_results:
+        st.caption(
+            "No external BEIR runs found in `benchmarks/results/external/`. "
+            "Run `python -m ragbench.cli --beir-dir <path>` to evaluate an external BEIR dataset."
+        )
+    else:
+        st.dataframe(beir_summary_dataframe(beir_results), use_container_width=True, hide_index=True)
+
+
+def _render_generation_and_abstention_tab(config: AppConfig, overrides: dict) -> None:
+    st.header("Generation, RAGAS & Abstention Evaluation")
+    st.write(
+        "Evaluate end-to-end answer synthesis (RAGAS Faithfulness, Answer Relevancy, Context Precision, "
+        "Context Recall, Answer Correctness), abstention precision/recall, false answer rate, "
+        "hallucination rate, and API cost—strictly separated from retrieval-only metrics."
+    )
+
+    docs: list[Document] = st.session_state["documents"]
+    if docs:
+        with st.expander("Run End-to-End Generation Evaluation on Stratified Subset", expanded=False):
+            ds_files = _available_datasets()
+            sel_ds = st.selectbox(
+                "Dataset",
+                options=ds_files,
+                format_func=lambda p: p.name,
+                key="gen_ds_select",
+            )
+            col1, col2, col3 = st.columns(3)
+            sel_strat: StrategyName = col1.selectbox(
+                "Configuration",
+                options=list(EXTENDED_STRATEGIES),
+                index=3,
+                format_func=lambda s: STRATEGY_LABELS[s],
+                key="gen_strat_select",
+            )
+            subset_n = col2.slider("Stratified Subset Size", 10, 70, 35, 5)
+            run_ragas_flag = col3.checkbox(
+                "Score with RAGAS (needs Gemini key)",
+                value=bool(config.generation.api_key),
+                disabled=not bool(config.generation.api_key),
+            )
+            if st.button("Run Generation & Abstention Evaluation", type="primary"):
+                dataset = load_benchmark_dataset(sel_ds)
+                embedder = _cached_embedder(
+                    config.embedding.model_name,
+                    config.embedding.batch_size,
+                    config.embedding.normalize_embeddings,
+                    config.embedding.device,
+                )
+                reranker = (
+                    _cached_reranker(
+                        config.reranking.model_name,
+                        overrides["rerank_batch_size"],
+                        config.reranking.device,
+                    )
+                    if sel_strat in {"hybrid_rerank", "adaptive_router"}
+                    else None
+                )
+                runner = GenerationEvaluationRunner(
+                    app_config=config,
+                    embedder=embedder,
+                    reranker=reranker,
+                    in_memory_store=True,
+                )
+                with st.spinner("Generating answers and computing abstention/RAGAS metrics..."):
+                    rep = runner.run(
+                        strategy=sel_strat,
+                        documents=docs,
+                        dataset=dataset,
+                        subset_size=subset_n,
+                        settings_overrides=overrides,
+                        run_ragas=run_ragas_flag,
+                        output_dir=DEFAULT_RESULTS_DIR,
+                    )
+                st.success(f"Saved generation report `{rep.run_id}`.")
+    else:
+        st.info("Load the Benchmark Corpus from the sidebar to run new generation evaluations.")
+
+    reports = load_generation_reports(DEFAULT_RESULTS_DIR)
+    if not reports:
+        st.info("No saved generation evaluation reports (`gen_eval_*.json`) found yet.")
+        return
+
+    # Accuracy, Latency, Cost Summary across runs
+    summary_rows = []
+    for r in reports:
+        gm = r.generation_metrics
+        am = r.abstention_metrics
+        om = r.operational_metrics
+        rm = r.retrieval_metrics
+        summary_rows.append(
+            {
+                "run_id": r.run_id,
+                "config": r.strategy_label,
+                "mode": r.generation_mode,
+                "gated": r.confidence_gating_enabled,
+                "subset": r.subset_size,
+                "ret_recall@5": rm.get("recall@5"),
+                "ret_ndcg@5": rm.get("ndcg@5"),
+                "faithfulness": gm.get("faithfulness"),
+                "relevancy": gm.get("answer_relevancy"),
+                "ctx_precision": gm.get("context_precision"),
+                "ctx_recall": gm.get("context_recall"),
+                "correctness": gm.get("answer_correctness"),
+                "abs_precision": am.get("abstention_precision"),
+                "abs_recall": am.get("abstention_recall"),
+                "false_ans_rate": am.get("false_answer_rate"),
+                "hallucination_rate": am.get("hallucination_rate"),
+                "p50_ms": om.get("p50_total_latency_ms"),
+                "tokens": om.get("total_tokens"),
+                "cost_usd": om.get("total_estimated_cost_usd"),
+            }
+        )
+    st.subheader("Accuracy, Latency & Cost Comparison (Retrieval vs Generation Separated)")
+    st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+
+    c_g1, c_g2 = st.columns(2)
+    c_g1.altair_chart(generation_metrics_chart(reports), use_container_width=True)
+    c_g2.altair_chart(abstention_hallucination_chart(reports), use_container_width=True)
+
+    selected_rep = st.selectbox(
+        "Inspect Generation Report",
+        options=reports,
+        index=0,
+        format_func=lambda r: f"{r.timestamp_utc} | {r.strategy_label} | gated={r.confidence_gating_enabled} ({r.run_id[-6:]})",
+    )
+
+    st.markdown("#### Retrieval Metrics (Separate from Generation)")
+    r_cols = st.columns(4)
+    for idx, k in enumerate(("precision@5", "recall@5", "mrr", "ndcg@5")):
+        val = selected_rep.retrieval_metrics.get(k)
+        r_cols[idx].metric(k.upper(), f"{val:.4f}" if val is not None else "N/A")
+
+    st.markdown("#### Generation & Abstention Metrics")
+    gm = selected_rep.generation_metrics
+    am = selected_rep.abstention_metrics
+    g_cols = st.columns(5)
+    for idx, (label, key) in enumerate(
+        (
+            ("Faithfulness", "faithfulness"),
+            ("Answer Relevancy", "answer_relevancy"),
+            ("Context Precision", "context_precision"),
+            ("Context Recall", "context_recall"),
+            ("Answer Correctness", "answer_correctness"),
+        )
+    ):
+        val = gm.get(key)
+        g_cols[idx].metric(label, f"{val:.4f}" if val is not None else "N/A")
+
+    a_cols = st.columns(5)
+    for idx, (label, key) in enumerate(
+        (
+            ("Abstention Precision", "abstention_precision"),
+            ("Abstention Recall", "abstention_recall"),
+            ("False Answer Rate", "false_answer_rate"),
+            ("Hallucination Rate", "hallucination_rate"),
+            ("Partial Ack Rate", "partial_acknowledgment_rate"),
+        )
+    ):
+        val = am.get(key)
+        a_cols[idx].metric(label, f"{val:.4f}" if val is not None else "N/A")
+    st.caption(
+        f"RAGAS backend: `{gm.get('evaluator_backend')}` | "
+        f"Hallucination method: `{am.get('hallucination_method')}`"
+    )
+
+    st.subheader("Answer-Level Failure Inspection")
+    s_df = selected_rep.samples_dataframe()
+    f_col1, f_col2 = st.columns(2)
+    cat_sel = f_col1.multiselect(
+        "Filter Categories",
+        options=sorted(s_df["category"].unique().tolist()),
+        default=sorted(s_df["category"].unique().tolist()),
+        key="gen_cat_filter",
+    )
+    failure_mode = f_col2.selectbox(
+        "Failure Filter",
+        options=["All", "False Answers (Unanswerable)", "False Abstentions (Answerable)", "Hallucinated"],
+    )
+    view_df = s_df[s_df["category"].isin(cat_sel)]
+    if failure_mode == "False Answers (Unanswerable)":
+        view_df = view_df[view_df["false_answer"] == True]
+    elif failure_mode == "False Abstentions (Answerable)":
+        view_df = view_df[view_df["false_abstention"] == True]
+    elif failure_mode == "Hallucinated":
+        view_df = view_df[view_df["hallucinated"] == True]
+
+    st.dataframe(view_df, use_container_width=True, hide_index=True)
+
+    sample_map = {s["question_id"]: s for s in selected_rep.samples if s["question_id"] in set(view_df["question_id"].tolist())}
+    if sample_map:
+        sel_q = st.selectbox("Inspect Question Answer & Contexts", options=list(sample_map.keys()))
+        s = sample_map[sel_q]
+        st.markdown(f"**Question ({s['category']}):** {s['question']}")
+        st.markdown(f"**Reference Answer:** {s['expected_answer']}")
+        st.markdown(f"**Generated Answer (`{s['generation_mode']}`):** {s['generated_answer']}")
+        st.json(
+            {
+                "evidence_confidence": s["evidence_confidence"],
+                "abstained": s["abstained"],
+                "false_answer": s["false_answer"],
+                "false_abstention": s["false_abstention"],
+                "hallucinated": s["hallucinated"],
+                "faithfulness": s.get("faithfulness"),
+                "answer_correctness": s.get("answer_correctness"),
+                "tokens": s["total_tokens"],
+                "cost_usd": s["estimated_cost_usd"],
+            }
+        )
+        for idx, ctx in enumerate(s.get("retrieved_contexts", []), start=1):
+            with st.expander(f"Retrieved Context #{idx}", expanded=(idx == 1)):
+                st.write(ctx)
+
+    d1, d2 = st.columns(2)
+    d1.download_button(
+        "Download Generation Report (JSON)",
+        data=json.dumps(selected_rep.to_dict(), indent=2),
+        file_name=f"{selected_rep.run_id}.json",
+        mime="application/json",
+    )
+    d2.download_button(
+        "Download Answer Samples (CSV)",
+        data=s_df.to_csv(index=False),
+        file_name=f"{selected_rep.run_id}_samples.csv",
+        mime="text/csv",
+    )
+
 
 def main() -> None:
     st.set_page_config(
@@ -730,13 +981,21 @@ def main() -> None:
     _init_session_state()
 
     effective_config, overrides = _render_sidebar(config)
-    tab_play, tab_lab, tab_ablation, tab_eval = st.tabs(
-        ["RAG Playground", "Experiment Lab", "Ablation Studies", "Evaluation Dashboard"]
+    tab_play, tab_lab, tab_gen, tab_ablation, tab_eval = st.tabs(
+        [
+            "RAG Playground",
+            "Experiment Lab",
+            "Generation & Abstention",
+            "Ablation Studies",
+            "Evaluation Dashboard",
+        ]
     )
     with tab_play:
         _render_playground(effective_config, overrides)
     with tab_lab:
         _render_experiment_lab(effective_config, overrides)
+    with tab_gen:
+        _render_generation_and_abstention_tab(effective_config, overrides)
     with tab_ablation:
         _render_ablation_tab(effective_config)
     with tab_eval:

@@ -44,5 +44,12 @@ evaluation:
     min_mrr: 0.50
     min_ndcg_at_5: 0.55
 
+abstention:
+  enable_confidence_gating: false
+  min_dense_score: 0.25
+  min_rerank_score: -2.0
+  min_hybrid_rrf_score: 0.012
+  min_query_term_overlap: 0.15
+
 logging:
   level: "INFO"

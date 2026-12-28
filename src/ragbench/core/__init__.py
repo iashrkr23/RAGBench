@@ -1,6 +1,7 @@
 """Core configuration, logging, and domain models for RAGBench."""
 
 from ragbench.core.config import (
+    AbstentionConfig,
     AppConfig,
     ChunkingConfig,
     EmbeddingConfig,
@@ -23,6 +24,7 @@ from ragbench.core.models import (
 )
 
 __all__ = [
+    "AbstentionConfig",
     "AppConfig",
     "Chunk",
     "ChunkingConfig",

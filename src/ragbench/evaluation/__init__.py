@@ -1,4 +1,4 @@
-"""Benchmark dataset, retrieval/generation evaluation metrics, statistics, ablations, and runner."""
+"""Benchmark dataset, retrieval/generation evaluation metrics, statistics, ablations, and BEIR."""
 
 from ragbench.evaluation.ablation import (
     ABLATION_GROUPS,
@@ -8,6 +8,24 @@ from ragbench.evaluation.ablation import (
     AblationVariant,
     build_standard_ablation_suite,
 )
+from ragbench.evaluation.beir_adapter import (
+    BeirBenchmarkRunner,
+    BeirDataset,
+    BeirEvaluationResult,
+    BeirQuery,
+    beir_summary_dataframe,
+    deduplicate_doc_ids,
+    download_beir_dataset,
+    evaluate_beir_ranking,
+    load_beir_dataset,
+    load_external_beir_results,
+)
+from ragbench.evaluation.contextual_validation import (
+    ContextualValidationReport,
+    ContextualVariantResult,
+    PairedComparisonSummary,
+    validate_contextual_retrieval,
+)
 from ragbench.evaluation.dataset import (
     VALID_CATEGORIES,
     VALID_DIFFICULTIES,
@@ -16,9 +34,19 @@ from ragbench.evaluation.dataset import (
     EvidenceReference,
     load_benchmark_dataset,
 )
+from ragbench.evaluation.generation_eval import (
+    GenerationBenchmarkReport,
+    GenerationEvaluationRunner,
+    GenerationSampleRecord,
+    load_generation_reports,
+    select_representative_subset,
+)
 from ragbench.evaluation.generation_metrics import (
+    AbstentionMetrics,
     GenerationEvalResult,
+    acknowledges_partial_gap,
     compute_abstention_rate,
+    evaluate_abstention_and_hallucination,
     evaluate_generation_with_ragas,
     is_abstention,
 )
@@ -56,21 +84,34 @@ __all__ = [
     "AblationRunner",
     "AblationStudyReport",
     "AblationVariant",
+    "AbstentionMetrics",
+    "BeirBenchmarkRunner",
+    "BeirDataset",
+    "BeirEvaluationResult",
+    "BeirQuery",
     "BenchmarkDataset",
     "BenchmarkQuestion",
     "ConfidenceInterval",
+    "ContextualValidationReport",
+    "ContextualVariantResult",
     "EXTENDED_STRATEGIES",
     "EvidenceReference",
     "ExperimentResult",
     "ExperimentRunner",
+    "GenerationBenchmarkReport",
     "GenerationEvalResult",
+    "GenerationEvaluationRunner",
+    "GenerationSampleRecord",
     "LatencyPercentiles",
     "OperationalMetrics",
+    "PairedComparisonSummary",
     "QualityGateReport",
     "QuestionEvalRecord",
     "VALID_CATEGORIES",
     "VALID_DIFFICULTIES",
+    "acknowledges_partial_gap",
     "aggregate_retrieval_metrics",
+    "beir_summary_dataframe",
     "bootstrap_confidence_interval",
     "build_standard_ablation_suite",
     "check_quality_gates",
@@ -79,11 +120,20 @@ __all__ = [
     "compute_corpus_hash",
     "compute_latency_percentiles",
     "compute_metric_confidence_intervals",
+    "deduplicate_doc_ids",
+    "download_beir_dataset",
+    "evaluate_abstention_and_hallucination",
+    "evaluate_beir_ranking",
     "evaluate_generation_with_ragas",
     "evaluate_retrieval_for_query",
     "is_abstention",
+    "load_beir_dataset",
     "load_benchmark_dataset",
     "load_experiment_history",
+    "load_external_beir_results",
+    "load_generation_reports",
+    "select_representative_subset",
     "summarize_repeated_runs",
     "summary_dataframe",
+    "validate_contextual_retrieval",
 ]

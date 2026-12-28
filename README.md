@@ -139,13 +139,60 @@ Measured on CPU (`torch 2.9.1+cpu`, 8 threads) using `sentence-transformers/all-
 
 ---
 
+## Controlled Contextual Retrieval Validation (`v2.0.0`, 175 Questions)
+
+To verify that `ContextualChunkEnricher` gains are genuine rather than inflated by synthetic `[Context: ...]` headers, `chunk_matches_evidence` always inspects `chunk.metadata["raw_text"]` (removing 3 header-only false matches on `Q34` and `Q64`). Measured under identical `chunk_size=512`, `overlap=64`, `top_k=5`, `candidate_k=20`, `batch_size=32`, and 8-thread CPU conditions with separated indexing, cold query, and warm query latencies:
+
+| Variant | Indexing (ms) | Precision@5 | Recall@5 | MRR | NDCG@5 | Cold P50 (ms) | Cold P95 (ms) | Warm P50 (ms) | Warm Cache Hit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard Hybrid RRF | 5069.53 | 0.2611 | 0.9278 | 0.7975 | 0.8090 | 15.62 | 88.25 | 2.95 | 0.00 |
+| **Contextual Hybrid RRF** | 1532.01 | **0.2688** | **0.9575** | **0.8256** | **0.8419** | **13.58** | **17.30** | 3.14 | 0.00 |
+| Standard Hybrid + Rerank | 1241.77 | 0.2535 | 0.9257 | 0.8714 | 0.8604 | **471.77** | **554.32** | **2.74** | 1.00 |
+| **Contextual Hybrid + Rerank** | 1634.03 | **0.2726** | **0.9628** | **0.9214** | **0.9108** | 724.23 | 2463.33 | 3.19 | 1.00 |
+
+- **Paired Hybrid RRF (`Contextual` vs `Standard`)**: `+0.0329` NDCG@5, `+0.0297` Recall@5, `+0.0281` MRR (**32 wins, 102 ties, 23 losses**).
+- **Paired Hybrid + Rerank (`Contextual` vs `Standard`)**: `+0.0504` NDCG@5, `+0.0372` Recall@5, `+0.0500` MRR (**29 wins, 118 ties, 10 losses**), with `+392.3 ms` indexing overhead and higher cold Cross-Encoder tail latency (`471.77 -> 724.23 ms` P50) caused by longer contextualized passage inputs.
+
+---
+
+## End-to-End Generation, RAGAS & Abstention Evaluation
+
+The dedicated generation evaluation runner (`GenerationEvaluationRunner`) evaluates stratified subsets across all 7 categories, persists generated answers, retrieved contexts, reference answers, RAGAS scores (`Faithfulness`, `Answer Relevancy`, `Context Precision`, `Context Recall`, `Answer Correctness`), and abstention/hallucination metrics (`Abstention Precision`, `Abstention Recall`, `False Answer Rate`, `Hallucination Rate`, `Partial Acknowledgment Rate`).
+
+Measured on a stratified **35-question subset** of `v2.0.0` (`hybrid_rerank`, `Retrieval Recall@5 = 0.9516`; `GEMINI_API_KEY` unset so RAGAS scores are `N/A` and offline extractive synthesis is used):
+
+| Confidence Gate Setting | Unanswerable | Abstention Precision | Abstention Recall | False Answer Rate | False Abstention Rate | Heuristic Hallucination Rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ungated (`enable_confidence_gating=False`) | 4 | N/A | 0.00 | 1.00 | **0.000** | 1.000 |
+| Permissive (`min_rerank_score=-2.0`, `overlap=0.15`) | 4 | 0.00 | 0.00 | 1.00 | 0.037 | 1.000 |
+| Strict (`min_rerank_score=2.5`, `overlap=0.20`) | 4 | **0.25** | **0.75** | **0.25** | 0.333 | **0.625** |
+
+*Why hard-negative unanswerables challenge score-only gating*: Answerable queries scored between `-2.423` and `9.441` (median `4.735`), while the 4 hard-negative unanswerable queries scored `[1.041, 1.155, 2.296, 3.802]` because they share domain vocabulary with existing documents. Setting `min_rerank_score=2.5` lifted abstention recall to `0.75` (`3/4`) at the cost of `33.3%` false abstentions on answerable questions—highlighting why retrieval confidence gating is an auxiliary guardrail rather than a substitute for LLM faithfulness verification.
+
+---
+
+## External Benchmark Results (BEIR `scifact`, Isolated)
+
+Evaluated via `BeirBenchmarkRunner` on a `400`-document, `50`-query subset of BEIR `scifact` (`split=test`, saved separately under `benchmarks/results/external/`):
+
+| Strategy | NDCG@5 | NDCG@10 | Recall@5 | Recall@10 | MRR@10 | P50 Total (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `baseline` (Dense) | 0.9207 | **0.9360** | 0.9360 | **0.9800** | **0.9256** | **15.48** |
+| `hybrid` (RRF) | **0.9256** | 0.9314 | **0.9560** | 0.9760 | 0.9220 | 18.69 |
+| `hybrid_rerank` | 0.9149 | 0.9221 | 0.9360 | 0.9560 | 0.9133 | 607.86 |
+
+On out-of-domain scientific abstracts (`scifact`), `all-MiniLM-L6-v2` dense and hybrid RRF retrieval outperformed `ms-marco-MiniLM-L-6-v2` Cross-Encoder reranking (`0.9360` vs `0.9221` NDCG@10), confirming that web-search-trained Cross-Encoders do not universally transfer to specialized scientific domains without domain adaptation.
+
+---
+
 ## Limitations & Trade-Offs
 
 1. **Chunk Size vs Context Precision**: In `chunk_size_overlap`, `1024/128` scored highest on retrieval (`0.9745` Recall@5) because 1024-char chunks span roughly half of each ~1.5–2 KB corpus document, increasing hit rate per chunk at the expense of larger, noisier context windows for generation.
-2. **Candidate-K Saturation on Small Corpora**: On the 63-chunk corpus, `candidate_k=10` outperformed `candidate_k=20` and `30` (`0.8635` vs `0.8604` NDCG@5) while nearly halving CPU reranking latency (`928.72 ms` vs `1724.13 ms`). Similarly, `HyDE` and `Multi-Query` did not lift `hybrid_rerank` beyond `0.8604` because `candidate_k=20` already captured the relevant chunks before reranking; on larger corpora (10k+ chunks), first-stage recall expansion has greater headroom.
-3. **Offline vs LLM-Backed Query Expansion**: Without `GEMINI_API_KEY`, `HyDE` and `Multi-Query` run deterministic offline templates/clause splitters. Offline rule-based Multi-Query hurt first-stage `hybrid` precision (`0.2611 -> 0.2395`) due to noisy sub-clause queries—demonstrating why LLM rewriting or Cross-Encoder filtering is needed when expanding queries.
-4. **CPU Inference Bottleneck**: All local runs used 8-thread CPU inference (`cuda=False`); Cross-Encoder reranking dominates latency (`~930–1720 ms` vs `~35 ms` for Hybrid RRF), while `batch_size=32` cut `P99` rerank tail latency by `26.7%` (`2377 ms -> 1743 ms`) compared to `batch_size=8`.
-5. **Generation / RAGAS Evaluation**: RAGAS metrics (`Faithfulness`, `Answer Relevancy`, `Context Precision`, `Context Recall`) require `GEMINI_API_KEY` and are reported as `N/A` in offline CI/benchmark runs.
+2. **Candidate-K Saturation on Small Corpora**: On the 63-chunk corpus, `candidate_k=10` outperformed `candidate_k=20` and `30` (`0.8635` vs `0.8604` NDCG@5) while nearly halving CPU reranking latency (`928.72 ms` vs `1724.13 ms`).
+3. **Offline vs LLM-Backed Query Expansion & RAGAS**: Without `GEMINI_API_KEY`, `HyDE` and `Multi-Query` run deterministic offline templates/splitters, and RAGAS LLM metrics (`Faithfulness`, `Answer Relevancy`, `Context Precision`, `Context Recall`, `Answer Correctness`) are explicitly reported as `N/A` rather than fabricated.
+4. **Retrieval Confidence Gating vs Hard Negatives**: Cross-Encoder relevance logits do not directly measure whether a passage contains the exact answer to a hard-negative unanswerable question, creating a precision-recall trade-off when tuning abstention thresholds.
+5. **Out-of-Domain Reranker Transfer**: As shown on BEIR `scifact`, MS-MARCO rerankers can slightly trail bi-encoder/hybrid retrieval on specialized scientific text.
+6. **CPU Inference Bottleneck**: All local runs used 8-thread CPU inference (`cuda=False`); `batch_size=32` cut `P99` rerank tail latency by `26.7%` (`2377 ms -> 1743 ms`) compared to `batch_size=8`.
 
 ---
 
@@ -156,15 +203,24 @@ cd C:\Users\kadam\.gemini\antigravity\scratch\ragbench
 python -m pip install -r requirements.txt
 python -m pip install -e ".[dev]" --no-build-isolation --no-deps
 
-# Run full test suite (43 tests)
+# Run full test suite (51 tests)
 python -m pytest
 
-# Launch Streamlit dashboard (Playground, Experiment Lab, Ablation Studies, Evaluation History)
+# Launch Streamlit dashboard (Playground, Experiment Lab, Generation & Abstention, Ablations, Evaluation History)
 python -m streamlit run src/ragbench/ui/app.py
 
 # Run v2 benchmark via CLI
 python -m ragbench.cli --dataset benchmarks/datasets/ragbench_benchmark_v2.json --strategies baseline semantic hybrid hybrid_rerank adaptive_router --gate-strategy hybrid_rerank --enforce-gates
 
+# Run controlled Contextual Retrieval validation (indexing, cold, warm latency)
+python -m ragbench.cli --dataset benchmarks/datasets/ragbench_benchmark_v2.json --validate-contextual
+
+# Run end-to-end generation & abstention evaluation (uses Gemini + RAGAS when GEMINI_API_KEY is set)
+python -m ragbench.cli --dataset benchmarks/datasets/ragbench_benchmark_v2.json --strategies hybrid_rerank --generation-eval --subset-size 35 --confidence-gating
+
 # Run controlled ablation studies via CLI
 python -m ragbench.cli --dataset benchmarks/datasets/ragbench_benchmark_v2.json --ablation
+
+# Run isolated external BEIR evaluation
+python -m ragbench.cli --beir-dir benchmarks/external/scifact --strategies baseline hybrid hybrid_rerank
 ```

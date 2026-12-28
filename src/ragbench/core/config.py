@@ -174,6 +174,23 @@ class EvaluationConfig:
 
 
 @dataclass
+class AbstentionConfig:
+    """Configurable retrieval confidence thresholds for abstention gating."""
+
+    enable_confidence_gating: bool = False
+    min_dense_score: float = 0.25
+    min_rerank_score: float = -2.0
+    min_hybrid_rrf_score: float = 0.012
+    min_query_term_overlap: float = 0.15
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.min_query_term_overlap <= 1.0:
+            raise ValueError("abstention.min_query_term_overlap must be between 0.0 and 1.0.")
+        if self.min_hybrid_rrf_score < 0.0:
+            raise ValueError("abstention.min_hybrid_rrf_score cannot be negative.")
+
+
+@dataclass
 class AppConfig:
     """Top-level application configuration object."""
 
@@ -184,6 +201,7 @@ class AppConfig:
     reranking: RerankingConfig = field(default_factory=RerankingConfig)
     generation: GenerationConfig = field(default_factory=GenerationConfig)
     evaluation: EvaluationConfig = field(default_factory=EvaluationConfig)
+    abstention: AbstentionConfig = field(default_factory=AbstentionConfig)
     log_level: str = "INFO"
 
 
@@ -239,6 +257,7 @@ def load_config(
         reranking=RerankingConfig(**raw.get("reranking", {})),
         generation=GenerationConfig(**raw.get("generation", {})),
         evaluation=evaluation,
+        abstention=AbstentionConfig(**raw.get("abstention", {})),
         log_level=str(raw.get("logging", {}).get("level", "INFO")).upper(),
     )
     return _apply_env_overrides(config)

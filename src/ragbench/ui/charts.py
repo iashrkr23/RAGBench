@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import altair as alt
 import pandas as pd
 
@@ -246,3 +248,72 @@ def ablation_delta_chart(
         )
         .properties(height=max(280, 28 * len(ablation_df)), title=f"Ablation Impact ({metric_col})")
     )
+
+
+def generation_metrics_chart(gen_reports: list[Any]) -> alt.Chart:
+    """Grouped bar chart of RAGAS generation metrics across GenerationBenchmarkReports."""
+    metric_keys = (
+        "faithfulness",
+        "answer_relevancy",
+        "context_precision",
+        "context_recall",
+        "answer_correctness",
+    )
+    rows: list[dict] = []
+    for rep in gen_reports:
+        label = f"{rep.strategy_label} ({rep.run_id[-6:]})"
+        for key in metric_keys:
+            val = rep.generation_metrics.get(key)
+            if val is not None:
+                rows.append({"Run": label, "Metric": key, "Score": float(val)})
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return alt.Chart(pd.DataFrame({"x": [], "y": []})).mark_bar()
+
+    return (
+        alt.Chart(df)
+        .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+        .encode(
+            x=alt.X("Metric:N", title="RAGAS Metric"),
+            y=alt.Y("Score:Q", scale=alt.Scale(domain=[0, 1.0]), title="Score"),
+            color=alt.Color("Run:N", title="Evaluation Run"),
+            xOffset="Run:N",
+            tooltip=["Run:N", "Metric:N", alt.Tooltip("Score:Q", format=".4f")],
+        )
+        .properties(height=320, title="End-to-End RAGAS Generation Quality")
+    )
+
+
+def abstention_hallucination_chart(gen_reports: list[Any]) -> alt.Chart:
+    """Grouped bar chart for abstention precision/recall, false answer, and hallucination rates."""
+    keys = (
+        "abstention_precision",
+        "abstention_recall",
+        "false_answer_rate",
+        "hallucination_rate",
+        "partial_acknowledgment_rate",
+    )
+    rows: list[dict] = []
+    for rep in gen_reports:
+        label = f"{rep.strategy_label} ({rep.run_id[-6:]})"
+        for key in keys:
+            val = rep.abstention_metrics.get(key)
+            if val is not None:
+                rows.append({"Run": label, "Metric": key, "Rate": float(val)})
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return alt.Chart(pd.DataFrame({"x": [], "y": []})).mark_bar()
+
+    return (
+        alt.Chart(df)
+        .mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
+        .encode(
+            x=alt.X("Metric:N", title="Abstention / Safety Metric"),
+            y=alt.Y("Rate:Q", scale=alt.Scale(domain=[0, 1.0]), title="Rate"),
+            color=alt.Color("Run:N", title="Evaluation Run"),
+            xOffset="Run:N",
+            tooltip=["Run:N", "Metric:N", alt.Tooltip("Rate:Q", format=".4f")],
+        )
+        .properties(height=320, title="Abstention & Hallucination Analysis")
+    )
+

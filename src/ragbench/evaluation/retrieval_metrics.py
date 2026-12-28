@@ -22,13 +22,18 @@ def _tokenize(text: str) -> set[str]:
 
 
 def chunk_matches_evidence(chunk: Chunk, evidence: EvidenceReference) -> bool:
-    """Determine whether a retrieved chunk contains the ground-truth evidence span."""
+    """Determine whether a retrieved chunk's original content contains the evidence span.
+
+    Always inspects ``chunk.metadata["raw_text"]`` when present (e.g. for contextualized
+    chunks) so synthetic context headers never inflate evidence-matching recall.
+    """
     if chunk.filename != evidence.filename:
         return False
     if evidence.page_number is not None and chunk.page_number != evidence.page_number:
         return False
 
-    norm_chunk = _normalize_text(chunk.text)
+    raw_text = str(chunk.metadata.get("raw_text", chunk.text))
+    norm_chunk = _normalize_text(raw_text)
     norm_ev = _normalize_text(evidence.evidence)
     if not norm_ev:
         return False

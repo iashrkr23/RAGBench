@@ -33,6 +33,8 @@ logs/
 benchmarks/results/*.json
 benchmarks/results/*.csv
 benchmarks/results/*.md
+benchmarks/results/external/
+benchmarks/external/
 
 # OS & editor files
 .DS_Store

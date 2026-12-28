@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
@@ -72,6 +73,11 @@ class PipelineSettings:
     hyde_blend_weight: float = 0.35
     router_latency_sensitive: bool = False
     enable_query_cache: bool = True
+    enable_confidence_gating: bool = False
+    min_dense_score: float = 0.25
+    min_rerank_score: float = -2.0
+    min_hybrid_rrf_score: float = 0.012
+    min_query_term_overlap: float = 0.15
 
     def __post_init__(self) -> None:
         if self.strategy not in STRATEGY_LABELS:
@@ -110,6 +116,11 @@ class PipelineSettings:
             "rerank_top_k": config.reranking.top_k,
             "rerank_batch_size": config.reranking.batch_size,
             "enable_query_cache": config.reranking.enable_cache,
+            "enable_confidence_gating": config.abstention.enable_confidence_gating,
+            "min_dense_score": config.abstention.min_dense_score,
+            "min_rerank_score": config.abstention.min_rerank_score,
+            "min_hybrid_rrf_score": config.abstention.min_hybrid_rrf_score,
+            "min_query_term_overlap": config.abstention.min_query_term_overlap,
         }
         params.update({k: v for k, v in overrides.items() if v is not None})
         return cls(**params)
@@ -129,6 +140,66 @@ class IndexStats:
     document_count: int
     chunk_count: int
     indexing_latency_ms: float
+
+
+_CONFIDENCE_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "a", "an", "and", "are", "as", "at", "be", "by", "can", "did", "do", "does",
+        "for", "from", "how", "in", "is", "it", "many", "much", "of", "on", "or",
+        "per", "the", "this", "to", "was", "were", "what", "when", "where", "which",
+        "who", "why", "with", "would",
+    }
+)
+
+
+def assess_retrieval_confidence(
+    query: str,
+    retrieved: list[RetrievedChunk],
+    settings: PipelineSettings,
+) -> tuple[bool, float, str]:
+    """Assess whether retrieved evidence clears score and lexical-overlap thresholds."""
+    if not retrieved:
+        return False, 0.0, "no_chunks_retrieved"
+
+    top = retrieved[0]
+    q_tokens = {
+        t
+        for t in re.findall(r"[a-z0-9]+", query.lower())
+        if len(t) >= 2 and t not in _CONFIDENCE_STOPWORDS
+    }
+    combined_text = " ".join(rc.chunk.text.lower() for rc in retrieved[:3])
+    c_tokens = set(re.findall(r"[a-z0-9]+", combined_text))
+    term_overlap = (len(q_tokens & c_tokens) / float(len(q_tokens))) if q_tokens else 1.0
+
+    # Primary score check matched to retriever type
+    if top.retriever == "cross_encoder":
+        score_ok = top.score >= settings.min_rerank_score
+        # Sigmoid-normalize logit for a bounded [0, 1] confidence proxy
+        norm_score = 1.0 / (1.0 + pow(2.718281828, -max(-10.0, min(10.0, top.score))))
+        score_reason = f"rerank_score={top.score:.3f} < min={settings.min_rerank_score:.3f}"
+    elif "hybrid" in top.retriever or "multi_query" in top.retriever:
+        score_ok = top.score >= settings.min_hybrid_rrf_score
+        norm_score = min(1.0, top.score / max(1e-6, settings.min_hybrid_rrf_score * 2.0))
+        score_reason = f"rrf_score={top.score:.4f} < min={settings.min_hybrid_rrf_score:.4f}"
+    else:
+        score_ok = top.score >= settings.min_dense_score
+        norm_score = max(0.0, min(1.0, top.score))
+        score_reason = f"dense_score={top.score:.3f} < min={settings.min_dense_score:.3f}"
+
+    overlap_ok = term_overlap >= settings.min_query_term_overlap
+    confidence = round(0.65 * norm_score + 0.35 * term_overlap, 4)
+
+    reasons: list[str] = []
+    if not score_ok:
+        reasons.append(score_reason)
+    if not overlap_ok:
+        reasons.append(
+            f"term_overlap={term_overlap:.2f} < min={settings.min_query_term_overlap:.2f}"
+        )
+
+    if reasons:
+        return False, confidence, "; ".join(reasons)
+    return True, confidence, "evidence_sufficient"
 
 
 class RAGPipeline:
@@ -433,7 +504,30 @@ class RAGPipeline:
             return_decision=True,
         )
 
-        if generate:
+        evidence_ok, evidence_confidence, confidence_reason = assess_retrieval_confidence(
+            query=query_text,
+            retrieved=retrieved,
+            settings=self.settings,
+        )
+        abstained_by_gate = False
+
+        if generate and self.settings.enable_confidence_gating and not evidence_ok:
+            from ragbench.generation import build_citations
+
+            abstained_by_gate = True
+            answer = (
+                "I cannot answer this based on the provided documents. "
+                f"(Confidence gate abstention: {confidence_reason}.)"
+            )
+            citations = build_citations(retrieved)
+            gen_ms = 0.0
+            prompt_tokens = 0
+            completion_tokens = 0
+            total_tokens = 0
+            cost_usd = 0.0
+            model_name = "confidence-gate"
+            gen_mode = "abstained_confidence_gate"
+        elif generate:
             gen = self.generator.generate(
                 query_text,
                 retrieved,
@@ -470,6 +564,10 @@ class RAGPipeline:
             "use_hyde": self.settings.use_hyde,
             "use_multi_query": self.settings.use_multi_query,
             "use_contextual_chunks": self.settings.use_contextual_chunks,
+            "evidence_confidence": evidence_confidence,
+            "evidence_sufficient": evidence_ok,
+            "confidence_reason": confidence_reason,
+            "abstained_by_gate": abstained_by_gate,
         }
         if decision is not None:
             meta["routing_decision"] = decision.to_dict()
